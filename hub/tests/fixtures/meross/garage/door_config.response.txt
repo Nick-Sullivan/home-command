@@ -1,0 +1,5 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Connection: close
+
+{"header":{"messageId":"909b2e6d05440d2f367da83fcc6f557b","namespace":"Appliance.GarageDoor.Config","method":"GETACK","payloadVersion":1,"from":"/appliance/00000000000000000000000000000001/publish","uuid":"00000000000000000000000000000001","timestamp":1796027385,"timestampMs":437,"sign":"36a5e1a96e50603be02841f0851f5c65"},"payload":{"config":{"signalDuration":2000,"buzzerEnable":0,"buzzerDelayTime":0,"doorOpenDuration":30000,"doorCloseDuration":30000}}}

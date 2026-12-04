@@ -1,0 +1,2 @@
+# Device captures are byte-for-byte (CRLF headers included): never convert.
+hub/tests/fixtures/** -text

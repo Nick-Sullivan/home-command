@@ -1,0 +1,198 @@
+import 'package:flutter/material.dart';
+
+import '../hub/hub.dart';
+import '../video/stream_player.dart';
+import '../video/stream_view.dart';
+import 'garage_door_controller.dart';
+
+/// The garage door: its camera (if the hub links one), where it is, and one
+/// button to move it the other way.
+class GarageDoorScreen extends StatefulWidget {
+  const GarageDoorScreen({
+    super.key,
+    required this.hub,
+    required this.playerFor,
+  });
+
+  final Hub hub;
+  final StreamPlayerFactory playerFor;
+
+  @override
+  State<GarageDoorScreen> createState() => _GarageDoorScreenState();
+}
+
+class _GarageDoorScreenState extends State<GarageDoorScreen> {
+  late final _controller = GarageDoorController(widget.hub);
+
+  /// The door's camera, started once the hub says which it is.
+  StreamPlayer? _player;
+
+  @override
+  void initState() {
+    super.initState();
+    // Added before the builder's listener, so the player exists by the
+    // time the body rebuilds.
+    _controller.addListener(_startVideo);
+    _controller.start();
+  }
+
+  void _startVideo() {
+    final camera = _controller.door?.camera;
+    if (camera == null || _player != null) return;
+    _player = widget.playerFor(widget.hub, camera)..start();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _player?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _confirmMove(DoorPosition to) async {
+    final verb = to == DoorPosition.open ? 'Open' : 'Close';
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('$verb the garage door?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey(('garage-door', 'confirm')),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(verb),
+          ),
+        ],
+      ),
+    );
+    if (go == true) await _controller.move(to);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Garage door')),
+      body: ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) => _body(context),
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    final door = _controller.door;
+    final error = _controller.error;
+    if (door == null) {
+      return Center(
+        child: error == null
+            ? const CircularProgressIndicator()
+            : Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(error, textAlign: TextAlign.center),
+              ),
+      );
+    }
+    final player = _player;
+    if (player == null) return Center(child: _controls(context, door));
+    return Column(
+      children: [
+        AspectRatio(
+          key: const ValueKey(('garage-door', 'camera')),
+          aspectRatio: 16 / 9,
+          child: StreamView(player: player),
+        ),
+        Expanded(
+          child: Center(child: _controls(context, door, showIcon: false)),
+        ),
+      ],
+    );
+  }
+
+  /// Where the door is and the button. The icon stands in for the camera
+  /// when there isn't one.
+  Widget _controls(
+    BuildContext context,
+    GarageDoor door, {
+    bool showIcon = true,
+  }) {
+    final theme = Theme.of(context);
+    final error = _controller.error;
+    final movingTo = _controller.movingTo;
+    final known = door.online && door.position != DoorPosition.unknown;
+    final label = switch ((known, door.position)) {
+      (false, _) => 'Not responding',
+      (_, DoorPosition.open) => 'Open',
+      (_, DoorPosition.closed) => 'Closed',
+      (_, DoorPosition.unknown) => 'Not responding',
+    };
+    final target = door.position == DoorPosition.open
+        ? DoorPosition.closed
+        : DoorPosition.open;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showIcon) ...[
+            Icon(
+              door.position == DoorPosition.open
+                  ? Icons.garage_outlined
+                  : Icons.garage,
+              size: 120,
+              color: known
+                  ? theme.colorScheme.onSurface
+                  : theme.colorScheme.onSurface.withValues(alpha: 0.38),
+            ),
+            const SizedBox(height: 16),
+          ],
+          Text(
+            label,
+            key: const ValueKey(('garage-door', 'state')),
+            style: theme.textTheme.headlineMedium,
+          ),
+          const SizedBox(height: 32),
+          SizedBox(
+            width: 200,
+            height: 56,
+            child: FilledButton(
+              key: const ValueKey(('garage-door', 'move')),
+              onPressed: known && movingTo == null
+                  ? () => _confirmMove(target)
+                  : null,
+              child: movingTo == null
+                  ? Text(target == DoorPosition.open ? 'Open' : 'Close')
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          movingTo == DoorPosition.open
+                              ? 'Opening…'
+                              : 'Closing…',
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+          if (error != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              error,
+              key: const ValueKey(('garage-door', 'error')),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

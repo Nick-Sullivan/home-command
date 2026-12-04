@@ -1,0 +1,11 @@
+/target/
+/tools/
+/recordings/
+*.secret
+.env
+
+# Local config holds camera passwords; commit hub.example.toml instead.
+/config/hub.toml
+
+# Personal scratch notes (may hold passwords)
+/notes.txt

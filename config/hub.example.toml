@@ -1,0 +1,33 @@
+# Copy to config/hub.toml (gitignored) and fill in.
+# Passwords come from environment variables, not this file.
+
+# One entry per Dahua device (IP address): an NVR, or a standalone camera.
+[[dahua]]
+name = "nvr"               # used on the command line and in device events
+host = "192.168.1.20"      # give it a DHCP reservation
+user = "hub"               # a dedicated non-admin user, not admin
+password_env = "DAHUA_PASS"
+# port = 80
+# Camera name -> channel (1-based). Unlisted channels are named nvr-ch<N>.
+# `cargo hub dahua channels nvr` shows the channels and their titles.
+cameras = { garage = 1 }
+
+# The Meross garage door opener (MSG100). One door for now.
+# The device key comes once from the Meross account; keep it in an env var.
+[[meross]]
+name = "garage_door"       # not "garage": that's a camera
+host = "192.168.1.30"     # give it a DHCP reservation
+key_env = "MEROSS_KEY"
+camera = "garage"        # shown on the door's screen in the app
+# port = 80
+# channel = 0
+
+# The app API (`cargo hub run`). These are the defaults.
+# [api]
+# listen = "0.0.0.0:8080"          # reachable on the LAN, for the phone
+# go2rtc = "http://127.0.0.1:1984" # go2rtc's own API, kept on localhost
+
+# What the app shows when it finds this hub on the network (mDNS,
+# `_homecommand._tcp`). Defaults to the computer's name.
+# [hub]
+# name = "Home hub"

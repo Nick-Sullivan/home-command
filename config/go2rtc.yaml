@@ -1,0 +1,37 @@
+# go2rtc restreams NVR RTSP as WebRTC/MSE/RTSP without re-encoding.
+# Run from the repo root:  tools/go2rtc.exe -c config/go2rtc.yaml
+# ${VAR} values come from the environment (DAHUA_USER, DAHUA_PASS, NVR_HOST).
+# UI: http://localhost:1984
+#
+# channel=N is the NVR channel; keep in sync with `cameras` in hub.toml.
+# subtype=1 is the low-res substream (default here); `<name>_hd` is the main
+# stream. All are H.264 (checked with `cargo hub dahua codecs nvr`).
+# Alfresco (4) and Shed (6) are offline, so they're left out.
+
+streams:
+  front: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=1&subtype=1
+  gate: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=2&subtype=1
+  # The garage camera stamps only keyframes with a new RTP timestamp (every
+  # ~4.5 s; frames in between repeat it), so WebRTC players freeze. ffmpeg
+  # restamps each frame with its arrival time; video is copied, not re-encoded.
+  garage: ffmpeg:rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=3&subtype=1#input=rtsp/wallclock#video=copy
+  garage_hd: ffmpeg:rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=3&subtype=0#input=rtsp/wallclock#video=copy
+  backyard: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=5&subtype=1
+  laundry: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=7&subtype=1
+  water_feature: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=8&subtype=1
+
+api:
+  listen: "127.0.0.1:1984"   # localhost only until pairing/mTLS exists
+
+rtsp:
+  # ffmpeg sources publish back into go2rtc over RTSP; keep it on localhost.
+  # Not the usual 8554: the Android emulator's gRPC port takes that.
+  listen: "127.0.0.1:18554"
+
+ffmpeg:
+  bin: tools/ffmpeg.exe      # relative to the repo root, where go2rtc runs
+  # Like go2rtc's default RTSP input, plus arrival-time timestamps.
+  rtsp/wallclock: "-use_wallclock_as_timestamps 1 -fflags nobuffer -flags low_delay -timeout 5000000 -rtsp_transport tcp -i {input}"
+
+webrtc:
+  listen: ":8555"

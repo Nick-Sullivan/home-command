@@ -1,0 +1,4 @@
+deviceType=IPC-HDW2431T-AS-S2
+processor=SSC327DE
+serialNumber=ABCD1234567890
+updateSerial=IPC-HDW2431T-AS-S2

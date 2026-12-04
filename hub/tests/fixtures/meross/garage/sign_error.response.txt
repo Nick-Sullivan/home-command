@@ -1,0 +1,5 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Connection: close
+
+{"header":{"messageId":"573d07aba053809cd3581afd7d78ded3","namespace":"Appliance.System.All","method":"ERROR","payloadVersion":1,"from":"/appliance/00000000000000000000000000000001/publish","uuid":"00000000000000000000000000000001","timestamp":1796027142,"timestampMs":500,"sign":"bb142e42a24cfcbf8d32858488269b84"},"payload":{"error":{"code":5001,"detail":"sign error"}}}

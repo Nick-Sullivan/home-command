@@ -1,0 +1,30 @@
+multipart/x-mixed-replace; boundary=myboundary
+--myboundary
+Content-Type: text/plain
+Content-Length: 9
+
+Heartbeat
+--myboundary
+Content-Type: text/plain
+Content-Length: 37
+
+Code=VideoMotion;action=Start;index=0
+--myboundary
+Content-Type: text/plain
+Content-Length: 99
+
+Code=CrossLineDetection;action=Pulse;index=0;data={
+   "Name" : "Rule1",
+   "Direction" : "A->B"
+}
+
+--myboundary
+Content-Type: text/plain
+Content-Length: 36
+
+Code=VideoMotion;action=Stop;index=0
+--myboundary
+Content-Type: text/plain
+Content-Length: 9
+
+Heartbeat

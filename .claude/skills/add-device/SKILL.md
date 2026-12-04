@@ -1,0 +1,99 @@
+---
+name: add-device
+description: How to add a device driver end to end (hub driver → API → app tile), using the Dahua NVR work as the worked example. Load before starting the Meross garage door or any new device.
+---
+
+# Adding a device, end to end
+
+Dahua is the worked example: `hub/src/dahua/`, `hub/tests/dahua_*.rs`,
+`hub/src/api.rs`, `app/lib/cameras/`. Copy its shape. Build only the step the
+user has asked for, and stop at each **checkpoint** to show them the result.
+
+## Order of work
+
+1. **Find the device on the LAN.** `ipconfig` shows the laptop's
+   address and subnet. Ping-sweep the /24 in parallel, then `arp -a`. Match
+   the MAC prefix to the vendor (Dahua was `4c-11-bf` and `08-ed-ed`). Probe
+   the likely ports with `Test-NetConnection` and send an unauthenticated
+   request to see the auth scheme (Dahua gave a Digest challenge whose realm
+   was the serial number).
+2. **Prove auth works, read-only**, with one request; on failure stop and ask
+   (devices lock out after repeated bad logins). Credentials come from an env
+   var. The user can set it as a Windows *user* env var, read back with
+   `powershell.exe -Command "[Environment]::GetEnvironmentVariable('X','User')"`.
+3. **Record real responses before writing parsers.** Use `curl` (with
+   `--digest` or whatever the device uses) into
+   `hub/tests/fixtures/<driver>/<device>/`. Keep the headers too: HTTP
+   version, `Connection: close`, content types and challenge formats all
+   matter.
+4. **Parsers + tests on those recordings** (`hub/tests/<driver>_parsing.rs`).
+   Look at the real data for surprises before trusting your model of it.
+   (Dahua's encode table had gaps where channels only said `ErrorId=0`, and a
+   parser that stopped at the first gap missed half the cameras.)
+5. **A fake device on localhost** (`hub/tests/<driver>_live.rs`, see
+   `dahua_live.rs`) that replays the *exact* recorded headers and
+   challenges. Test auth, wrong credentials, unreachable, the device going
+   quiet, and recovery.
+6. **Config + CLI.** Add a `[[<driver>]]` section in `hub/src/config.rs`
+   (`deny_unknown_fields`, password via `password_env`) and an example in
+   `config/hub.example.toml`. Read-only subcommands come first
+   (`cargo hub <driver> info|state …`). Anything that moves something physical
+   is a separate subcommand that asks for confirmation unless given `--yes`.
+   **Checkpoint.**
+7. **Watcher → `EventBus`.** Publish `HubEvent`s (`hub/src/events.rs`; dotted
+   `type` names such as `device.online`). Liveness must not depend on the
+   device volunteering data (the NVR never sent its heartbeats), so poll a
+   cheap request and go offline after N failures, with backoff on reconnect.
+   Use one watcher per device, not per sub-thing.
+8. **API** in `hub/src/api.rs`, tested in `hub/tests/api.rs` against fakes
+   shaped from real responses. The app talks only to this API.
+9. **App.** Add an interface method on `Hub` (`app/lib/hub/hub.dart`), the
+   `HttpHub` implementation with a `MockClient` test, a feature folder
+   `app/lib/<feature>/`, and a tile on `app/lib/home/home_screen.dart` (the
+   Garage door tile is already there, greyed out). Add a fake to
+   `test/widget_test.dart`. Follow the UI rules in CLAUDE.md and screenshot
+   it on the emulator. **Checkpoint.**
+10. **On the phone**, see the verify skill. Check the phone is awake and the
+    app is in front before any tap.
+
+## Pitfalls we hit (and their fixes)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| NVR went "offline" every 15 s | The firmware ignores `heartbeat=` and the stream is silent | A `getCurrentTime` probe every 30 s |
+| Half the cameras missing | Channels with only `ErrorId=0` left gaps | Parse every index present |
+| Garage video frozen | The camera repeats its RTP timestamp until the next keyframe | go2rtc `ffmpeg:` source with `-use_wallclock_as_timestamps 1` |
+| App crashed opening video | libwebrtc aborts without `ACCESS_NETWORK_STATE` | Add the permission to the manifest |
+| go2rtc "rtsp module disabled" | The Android emulator holds port 8554 | Use 18554 |
+| `cargo test` "Access is denied" | The running hub locks `hub.exe` | Stop it first |
+| Snapshot HTTP 500 | This NVR firmware doesn't serve snapshots | Use stream frames instead |
+| Phone can't connect | Windows Firewall | Allow `hub.exe`/`go2rtc.exe` on private networks |
+
+## Personal data in fixtures and docs
+
+Before saving a capture or writing docs, scrub anything that identifies the
+user or their home: device uuids and serials, MAC addresses, account/user
+ids, cloud bind ids, timezone and DST rules, and real IP addresses. Use
+placeholders of the same length (see `hub/tests/fixtures/meross/garage/README.md`)
+and `192.168.1.x` for addresses. Real addresses live only in the gitignored
+`config/hub.toml`.
+
+## Meross (done: `hub/src/meross/`, MSG100 fw 7.1.2)
+
+- `POST http://<ip>/config` with signed JSON:
+  `sign = MD5(messageId + key + timestamp)`. The firmware says `encrypt:1`
+  but accepts plain signed JSON.
+- **A repeated messageId gets no reply at all** (the connection just closes),
+  so every request needs a fresh one.
+- Replies are HTTP/1.1, `Connection: close`, no Content-Length, CRLF.
+- The **SETACK reports where the door was before the pulse** (`execute:1`
+  means the relay fired), so ignore it and poll `Appliance.System.All`.
+- The sensor only knows closed / not closed: opening reads as open within
+  ~1.5 s, closing reads as closed only when the door is fully down (~18 s).
+  Travel time is in `Appliance.GarageDoor.Config` (30 s).
+- Each command is a relay pulse, and a second pulse stops or reverses the
+  door, so never resend automatically: poll until travel + margin, then
+  report.
+- The key came once from the Meross cloud (sign in, `devList`, log out) and
+  lives in the `MEROSS_KEY` user env var.
+- Safety rules in CLAUDE.md ("Garage door safety") override everything here.

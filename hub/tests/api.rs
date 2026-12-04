@@ -1,0 +1,313 @@
+//! The hub API against a fake go2rtc, shaped like go2rtc 1.9.15's real
+//! responses: `/api/streams` is an object keyed by stream name, and
+//! `/api/webrtc` takes a JSON offer and returns a JSON answer.
+
+use axum::Json;
+use axum::extract::Query;
+use axum::routing::{get, post};
+use hub::api::{ApiState, Camera, serve};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+
+/// Starts `app` on a free localhost port and returns its base URL.
+async fn start(app: axum::Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+async fn fake_go2rtc() -> String {
+    start(
+        axum::Router::new()
+            .route(
+                "/api/streams",
+                // Only garage and front have streams (as alfresco and shed
+                // are left out of the real go2rtc.yaml).
+                get(|| async { Json(json!({ "garage": {"producers": []}, "front": {} })) }),
+            )
+            .route(
+                "/api/webrtc",
+                post(
+                    |Query(q): Query<std::collections::HashMap<String, String>>,
+                     Json(offer): Json<Value>| async move {
+                        Json(json!({
+                            "type": "answer",
+                            "sdp": format!("answer for {} to {}", q["src"], offer["sdp"].as_str().unwrap()),
+                        }))
+                    },
+                ),
+            ),
+    )
+    .await
+}
+
+/// The hub API on a free port, with `go2rtc` as its video service.
+async fn hub(go2rtc: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let state = ApiState::new(
+        ["front", "garage", "alfresco"].map(String::from).to_vec(),
+        go2rtc,
+    );
+    tokio::spawn(async move { serve(listener, state).await.unwrap() });
+    url
+}
+
+/// A URL where nothing listens.
+async fn nowhere() -> String {
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    format!("http://{addr}")
+}
+
+fn offer() -> Value {
+    json!({ "type": "offer", "sdp": "v=0 offer" })
+}
+
+#[tokio::test]
+async fn health() {
+    let hub = hub(&nowhere().await).await;
+    let body: Value = reqwest::get(format!("{hub}/api/health"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body, json!({ "ok": true }));
+}
+
+#[tokio::test]
+async fn cameras_are_listed_in_order_with_live_from_go2rtc() {
+    let hub = hub(&fake_go2rtc().await).await;
+    let cameras: Vec<Camera> = reqwest::get(format!("{hub}/api/cameras"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let live = |name: &str, live| Camera {
+        name: name.into(),
+        live,
+    };
+    assert_eq!(
+        cameras,
+        [
+            live("front", true),
+            live("garage", true),
+            live("alfresco", false)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn with_go2rtc_down_cameras_are_listed_as_not_live() {
+    let hub = hub(&nowhere().await).await;
+    let cameras: Vec<Camera> = reqwest::get(format!("{hub}/api/cameras"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cameras.len(), 3);
+    assert!(cameras.iter().all(|c| !c.live));
+}
+
+#[tokio::test]
+async fn an_offer_is_passed_to_go2rtc_for_that_camera() {
+    let hub = hub(&fake_go2rtc().await).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{hub}/api/cameras/garage/webrtc"))
+        .json(&offer())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let answer: Value = resp.json().await.unwrap();
+    assert_eq!(
+        answer,
+        json!({ "type": "answer", "sdp": "answer for garage to v=0 offer" })
+    );
+}
+
+#[tokio::test]
+async fn errors_are_404_400_and_502() {
+    let client = reqwest::Client::new();
+    let hub_up = hub(&fake_go2rtc().await).await;
+    let post = |hub: String, camera: &str, body: Value| {
+        client
+            .post(format!("{hub}/api/cameras/{camera}/webrtc"))
+            .json(&body)
+            .send()
+    };
+
+    let unknown = post(hub_up.clone(), "porch", offer()).await.unwrap();
+    assert_eq!(unknown.status(), 404);
+
+    let not_an_offer = post(hub_up, "garage", json!({ "type": "answer", "sdp": "x" }))
+        .await
+        .unwrap();
+    assert_eq!(not_an_offer.status(), 400);
+
+    let hub_down = hub(&nowhere().await).await;
+    let down = post(hub_down, "garage", offer()).await.unwrap();
+    assert_eq!(down.status(), 502);
+    let body: Value = down.json().await.unwrap();
+    assert!(body["error"].as_str().unwrap().contains("unreachable"));
+}
+
+// --- Garage door, against the fake opener built from the real captures. ---
+
+#[path = "support/fake_meross.rs"]
+mod fake_meross;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use fake_meross::{Behaviour, TEST_KEY};
+use hub::api::{GarageDoor, GarageDoorView};
+use hub::meross::MerossClient;
+use hub::meross::door::OperateOptions;
+use hub::meross::watch::{DoorStatus, WatchOptions, watch};
+
+/// The hub API with a garage door on `fake`, its watcher running.
+async fn hub_with_door(fake_url: &str) -> String {
+    let client = Arc::new(MerossClient::new(
+        fake_url,
+        TEST_KEY,
+        Duration::from_millis(500),
+    ));
+    let status = Arc::new(tokio::sync::watch::Sender::new(DoorStatus::default()));
+    tokio::spawn(watch(
+        "garage_door".into(),
+        0,
+        client.clone(),
+        hub::events::EventBus::new(),
+        status.clone(),
+        WatchOptions {
+            poll_every: Duration::from_millis(30),
+            failures: 2,
+        },
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let state = ApiState::new(vec![], nowhere().await).with_garage_door(GarageDoor {
+        name: "garage_door".into(),
+        channel: 0,
+        camera: Some("garage".into()),
+        client,
+        status,
+        operate: OperateOptions {
+            poll_every: Duration::from_millis(30),
+            margin: Duration::from_millis(200),
+            default_travel: Duration::from_secs(5),
+        },
+        busy: Default::default(),
+    });
+    tokio::spawn(async move { serve(listener, state).await.unwrap() });
+    url
+}
+
+async fn door_view(hub: &str) -> GarageDoorView {
+    reqwest::get(format!("{hub}/api/garage-door"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+/// Waits for the watcher's first read.
+async fn door_known(hub: &str) -> GarageDoorView {
+    for _ in 0..100 {
+        let v = door_view(hub).await;
+        if v.state != "unknown" {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("door state never known");
+}
+
+fn action(hub: &str, action: &str) -> reqwest::RequestBuilder {
+    reqwest::Client::new()
+        .post(format!("{hub}/api/garage-door"))
+        .json(&json!({ "action": action }))
+}
+
+#[tokio::test]
+async fn garage_door_state_comes_from_the_watcher() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    assert_eq!(
+        door_known(&hub).await,
+        GarageDoorView {
+            name: "garage_door".into(),
+            state: "closed".into(),
+            online: true,
+            camera: Some("garage".into()),
+        }
+    );
+}
+
+#[tokio::test]
+async fn opening_returns_once_the_door_is_open() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    door_known(&hub).await;
+    let resp = action(&hub, "open").send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+    let view: GarageDoorView = resp.json().await.unwrap();
+    assert_eq!(view.state, "open");
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_stuck_door_is_504_with_its_state_and_one_command() {
+    let fake = fake_meross::start(true, Behaviour::Stuck).await;
+    let hub = hub_with_door(&fake.url).await;
+    let resp = action(&hub, "close").send().await.unwrap();
+    assert_eq!(resp.status(), 504);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["state"], "open");
+    assert!(
+        body["error"].as_str().unwrap().contains("still open after"),
+        "{body}"
+    );
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_second_tap_while_moving_is_409_and_sends_nothing() {
+    let fake = fake_meross::start(true, Behaviour::Stuck).await;
+    let hub = hub_with_door(&fake.url).await;
+    let first = tokio::spawn(action(&hub, "close").send());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let second = action(&hub, "close").send().await.unwrap();
+    assert_eq!(second.status(), 409);
+    assert_eq!(first.await.unwrap().unwrap().status(), 504);
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn already_closed_sends_nothing_and_bad_actions_are_400() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    let resp = action(&hub, "close").send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 0);
+    assert_eq!(action(&hub, "toggle").send().await.unwrap().status(), 400);
+}
+
+#[tokio::test]
+async fn without_a_door_it_is_404() {
+    let hub = hub(&nowhere().await).await;
+    let resp = reqwest::get(format!("{hub}/api/garage-door"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+}

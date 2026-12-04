@@ -1,0 +1,129 @@
+/// The home hub, as the app sees it: the only thing the app talks to.
+library;
+
+/// A camera the hub knows about.
+class Camera {
+  const Camera({required this.name, required this.live});
+
+  /// The hub's name for it, e.g. `water_feature`.
+  final String name;
+
+  /// Whether there's video to watch right now.
+  final bool live;
+
+  /// How it's shown: `water_feature` → `Water feature`.
+  String get title {
+    final words = name.replaceAll('_', ' ').trim();
+    if (words.isEmpty) return name;
+    return words[0].toUpperCase() + words.substring(1);
+  }
+
+  static Camera? fromJson(Object? json) {
+    if (json case {'name': String name, 'live': bool live}) {
+      return Camera(name: name, live: live);
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is Camera && other.name == name && other.live == live;
+
+  @override
+  int get hashCode => Object.hash(name, live);
+
+  @override
+  String toString() => 'Camera($name, live: $live)';
+}
+
+/// Where the garage door is. The opener's sensor only knows closed or not,
+/// so a moving door reads as open.
+enum DoorPosition { open, closed, unknown }
+
+/// The garage door, as the hub last saw it.
+class GarageDoor {
+  const GarageDoor({
+    required this.name,
+    required this.position,
+    required this.online,
+    this.camera,
+  });
+
+  final String name;
+  final DoorPosition position;
+
+  /// Whether the hub can reach the opener right now.
+  final bool online;
+
+  /// The camera that shows the door, if the hub links one.
+  final String? camera;
+
+  static GarageDoor? fromJson(Object? json) {
+    if (json case {
+      'name': String name,
+      'state': String state,
+      'online': bool online,
+    }) {
+      return GarageDoor(
+        name: name,
+        position: switch (state) {
+          'open' => DoorPosition.open,
+          'closed' => DoorPosition.closed,
+          _ => DoorPosition.unknown,
+        },
+        online: online,
+        camera: switch (json['camera']) {
+          final String camera => camera,
+          _ => null,
+        },
+      );
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is GarageDoor &&
+      other.name == name &&
+      other.position == position &&
+      other.online == online &&
+      other.camera == camera;
+
+  @override
+  int get hashCode => Object.hash(name, position, online, camera);
+
+  @override
+  String toString() =>
+      'GarageDoor($name, $position, online: $online, camera: $camera)';
+}
+
+/// One side of a WebRTC handshake.
+typedef SessionDescription = ({String type, String sdp});
+
+/// Something went wrong talking to the hub; [message] is fit to show.
+class HubException implements Exception {
+  const HubException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+abstract interface class Hub {
+  /// Whether the hub answers at all; never throws.
+  Future<bool> isUp();
+
+  /// The cameras, in the order to show them.
+  Future<List<Camera>> cameras();
+
+  /// The hub's answer to a WebRTC [offer] for [camera]'s video.
+  Future<SessionDescription> answer(String camera, SessionDescription offer);
+
+  /// The garage door as last seen.
+  Future<GarageDoor> garageDoor();
+
+  /// Opens or closes the garage door ([to] is open or closed). Completes
+  /// once it gets there, which takes up to a minute; throws if it doesn't.
+  Future<GarageDoor> moveGarageDoor(DoorPosition to);
+}

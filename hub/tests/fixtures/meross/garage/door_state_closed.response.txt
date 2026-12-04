@@ -1,0 +1,5 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Connection: close
+
+{"header":{"messageId":"071e350a57e00159d59c350d8534ea43","namespace":"Appliance.GarageDoor.State","method":"GETACK","payloadVersion":1,"from":"/appliance/00000000000000000000000000000001/publish","uuid":"00000000000000000000000000000001","timestamp":1796027376,"timestampMs":328,"sign":"c63d0d95b6fbdd6d3534897ff44d41c4"},"payload":{"state":{"channel":0,"open":0,"lmTime":1795986084}}}

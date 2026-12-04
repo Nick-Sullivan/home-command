@@ -1,0 +1,140 @@
+# Home Hub Project — Context & Plan
+
+This file started as the handoff summary from an exploratory design session. The plan below is still the roadmap.
+
+## Status (2026-12-04)
+Everything runs **on this Windows laptop** on the home Wi-Fi; no Pi yet. Device addresses are in the gitignored `config/hub.toml`. Working and checked against real hardware:
+- **Hub** (Rust, `hub/`; commands in README): talks to the **Dahua NVR**. All cameras are channels on it; see the verify skill for its quirks.
+- **go2rtc** (`config/go2rtc.yaml`) restreams the 6 working cameras. Garage goes through ffmpeg to fix its broken timestamps.
+- **Garage door** (Meross MSG100, `hub/src/meross/`): state polling, open/close with poll-until-there (never resends), `cargo hub meross info|state|open|close`. Open and close were pressed by the user in the app on 2026-12-04 and worked. Quirks are in the add-device skill.
+- **Hub API** on `:8080` (`hub/src/api.rs`): the camera list, the WebRTC handshake passed through to go2rtc, and `GET`/`POST /api/garage-door`.
+- **Android app** (`app/`, package `com.homecommand.app`): Home → Cameras (list → live video) and Garage door (the linked garage camera above the state and one Open/Close button with a confirm dialog). Verified on the phone and the emulator.
+- **Hub discovery**: the hub advertises `_homecommand._tcp` over mDNS and the app's Hub screen lists hubs it finds. Verified on this laptop and on the phone (2026-12-04).
+
+**Not yet:** Pi/systemd, pairing/mTLS, IoT Core/remote, alerts, motion detection (deliberately not built).
+
+## Next
+Phase 1 is done apart from its monitoring (alert after N failed polls). Later, not now: biometric confirmation before opening, and the vision door state. Ask the user which phase to take next.
+
+## Garage door safety
+- **Claude never opens or closes the real door**, by any route: CLI, curl, the API or app taps. The user tests movement themselves by pressing the button in the app on their phone. Whenever Claude runs open/close (tests, emulator screenshots), the hub points at the fake Meross on localhost. Reading the door's state is always fine.
+- Tests never touch the device; they use recorded traffic and a fake on localhost.
+- The CLI's open/close asks for confirmation unless given `--yes`.
+
+## Working rules
+- **Build only what was asked.** Suggest extras and wait for a yes. (A motion detector built unasked on 2026-11-29 was undone.)
+- **Fakes come from real captures.** Fixtures and fake devices copy recorded traffic byte for byte (headers, HTTP version, quirks). When reporting on tests, say which behaviour was checked on real hardware and which is assumed.
+- The hub is a Rust workspace at the repo root; the toolchain is pinned in `rust-toolchain.toml`. Keep `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` clean.
+- Every driver's parsing is tested against fixtures in `hub/tests/fixtures/<driver>/`. Real captures sit next to any `*.sample.*` files written from vendor docs. Network behaviour (auth, reconnects, silence) is tested against a fake device on localhost (`hub/tests/dahua_live.rs`).
+- Tests never touch real devices or the network, except `hub/tests/discovery.rs`, which uses the laptop's own LAN adapter.
+- Secrets never go in committed files: passwords come from env vars or the gitignored `config/hub.toml`. `notes.txt` is gitignored scratch.
+- **No personal details in the repo** (outside the gitignored `config/hub.toml` and `notes.txt`): no real IP addresses, MACs, serials, device uuids, account ids, names or locations. Docs and tests use placeholders on `192.168.1.x`; captures are scrubbed before saving (see the add-device skill).
+- Drivers publish `HubEvent`s on the `EventBus` (`hub/src/events.rs`) and don't call each other.
+- **Windows:** a running `cargo hub run` locks `target/debug/hub.exe`, so stop it before `cargo build` or `cargo test`. Put temporary files in the session scratchpad, and never `rm` a path built from a shell variable. Git Bash's `sed -i` silently turns CRLF into LF, which breaks byte-for-byte fixtures: edit captures with `perl -pi` in binary mode or the Edit tool.
+- **Phone over adb:** before sending any tap, check the phone is awake and Home Command is in front (`dumpsys window | grep mCurrentFocus`). Taps were once sent into Firefox by mistake.
+- For running everything against real hardware, the phone and the emulator, see `.claude/skills/verify/SKILL.md`.
+
+## The app (`app/`)
+Follows `../command_tower`: Flutter 3.32.8; feature folders under `lib/`; `ChangeNotifier`s plus `ListenableBuilder` with constructor injection (no state library); settings in `SharedPreferences` behind `AppSettings`; anything platform-bound behind an interface (`Hub`, `StreamPlayer`) so `test/widget_test.dart` drives `MyApp` with fakes; Gradle pins compile/target SDK 36, minSdk 24.
+- **The app talks only to the hub API** (`hub/src/api.rs`), never to devices or go2rtc's API. Video is WebRTC straight from go2rtc; the hub only relays the offer/answer.
+- Keep it `dart format`-clean, `flutter analyze` clean and `flutter test` green. Use the Edit tool for Dart (shell patching mangles `$` interpolation).
+
+### UI design
+Design a control before writing it. Words, placement and appearance are the feature, not polish.
+- **Name it with the app's existing words.** Grep the UI strings before introducing a term.
+- **Name the setting after what's being chosen,** never after one of its values.
+- **Pick the control by meaning.** A switch turns one thing on or off; named alternatives are a `SegmentedButton`; several of one kind are chips.
+- **Place it deliberately**, next to related ones, in an order that reads naturally.
+- **Look at it before calling it done.** Screenshot it on the emulator and show the user.
+- **Copy: show, don't tell.** No subtitles or helper lines restating what the UI makes evident; add text only when the user can't otherwise know something. When asked to trim copy, delete it.
+
+## Goal
+
+Build my own Google Home–style system: an Android app (I'm an experienced Android dev) that controls my devices **without the vendor apps or clouds**, talking to them directly with their local protocols. Later it should be shareable: other people pair *their own* hub with the app (no keys baked into the app).
+
+## My devices
+
+- **Meross garage door opener** (MSG100, firmware 7.1.2)
+- **Dahua NVR** (firmware 3.203.0000.0, 2017) with 8 cameras as channels: Front, Gate, Garage (3, points at the garage door), Alfresco and Shed (both offline), Backyard, Laundry, Water Feature
+- **Dahua door station** (VTO), not used yet
+
+## Decisions so far
+
+- **Hub written in Rust** (tokio, reqwest; axum and rumqttc later). It builds to one small binary and cross-compiles to the Pi (aarch64). The app shares no code with it; the hub's JSON API is the contract between them.
+- **Hub-based architecture.** A Raspberry Pi hub at home runs the device drivers. The app talks only to the hub's own API and never directly to devices. A phone can't hold background connections reliably, so the hub owns events, automations and alerts.
+- **No Tailscale or VPN for remote access.** I already run PIA VPN on my phone, and Android allows only one VPN at a time. Remote access must work alongside PIA.
+- **Avoid paying for always-on servers.** No EC2 or Lightsail sitting idle; pay-per-use only.
+- **Remote path: AWS IoT Core** (I already have an AWS account) as a pay-per-message MQTT relay. The hub holds a persistent outbound connection, so **no router configuration or port forwarding is needed** and it works behind CGNAT.
+  - The alternative I considered was a free port forward plus dynamic DNS (Route 53) plus Let's Encrypt (DNS challenge) plus a Caddy reverse proxy with mTLS. It only works with a public IPv4 address and isn't viable for other users. It's still an option for just my own home.
+- **Video does not go through IoT Core.** IoT Core carries only WebRTC signaling (SDP offer/answer and ICE candidates). Media goes peer to peer over UDP (DTLS-SRTP), using free STUN servers for NAT traversal. TURN is the fallback if direct connections fail; decide based on real failure data.
+- **Standards first, vendor drivers as fallback:** Matter (1.5 added cameras and closures such as garage doors), HomeKit Accessory Protocol (aiohomekit; many Meross openers are HomeKit), and ONVIF (most Dahua cameras), with Zigbee, Z-Wave and Thread possible later through USB dongles.
+
+## Protocol notes
+
+### Meross (local)
+- `POST http://<ip>/config` with signed JSON. sign = MD5(messageId + key + timestamp). Garage namespace is `Appliance.GarageDoor.State`.
+- The **device key** comes from the Meross cloud account once, or set your own key by re-pairing the device.
+- The device can be re-pointed at a self-hosted MQTT broker.
+- References: `krahabb/meross_lan` (HA integration; supports HTTP LAN, local MQTT and cloud MQTT; has debug protocol tracing), `albertogeniola/MerossIot` (`GarageOpenerMixin`).
+- Reports say the close command can be unreliable, so poll state and retry rather than fire-and-forget.
+- How the Meross app reaches the device remotely: the device keeps an outbound TLS MQTT connection to the Meross cloud, on topics like `/appliance/<uuid>/subscribe` and `/publish`.
+
+### Dahua
+- HTTP CGI API under `/cgi-bin/...` with **digest auth** (snapshots, PTZ, config).
+- RTSP: `rtsp://user:pass@ip:554/cam/realmonitor?channel=1&subtype=0`. subtype=1 is the low-res substream.
+- Events: `eventManager.cgi?action=attach` is a long-lived HTTP stream that pushes motion and alarm events.
+- ONVIF is also supported.
+- **Set the streams to H.264.** Dahua often defaults to H.265, which many Android WebRTC players can't decode, and transcoding on a Pi is expensive.
+- The vendor app's remote access is Dahua P2P (Easy4ip/DMSS): hole punching with relay fallback.
+- Don't expose the cameras to the internet; consider blocking their WAN access at the router.
+
+## Architecture
+
+```
+[Meross] <-HTTP/LAN->  ┐
+[Dahua]  <-CGI/RTSP->  ├─ [Pi hub: drivers + event bus + API + go2rtc]
+                       │        │ persistent outbound MQTT (mTLS X.509)
+                       │        v
+                       │   [AWS IoT Core] <-MQTT/WSS (Cognito)-> [Android app]
+                       │
+                       └── WebRTC media: hub <-> phone directly (STUN; TURN fallback)
+```
+
+- **Hub service:** device drivers, an internal **event bus** (drivers publish events like `door.closing` and `motion.detected`; features subscribe), a local REST/WebSocket API, a `/health` endpoint, and **go2rtc** to restream RTSP as WebRTC with no re-encoding.
+- **Push, not polling:** the hub subscribes to `hubs/<id>/cmd` over a persistent MQTT connection. IoT Core pushes commands instantly. Keep-alive pings every 30–60 s, auto-reconnect with backoff.
+- **Commands carry timestamps** and the hub rejects stale ones, so a garage "open" queued while offline never runs late.
+- **IoT Core features used:** Things (one per hub), per-hub X.509 certs, policies scoped with `${iot:Connection.Thing.ThingName}`, Device Shadow (last-known and desired state), Rules engine (e.g. event → Lambda → FCM), fleet provisioning (claim cert → unique cert), lifecycle connect/disconnect events.
+- IoT Core terminates TLS, so for a blind relay, **encrypt payloads end to end** with keys exchanged during pairing (libsodium or Noise).
+- **Pairing:** on first boot the hub generates its own CA and ID and shows a QR code (hub ID, CA fingerprint, one-time code). The app discovers the hub via mDNS (`_homecommand._tcp`; discovery is already built, see `hub/src/discovery.rs`), generates a key pair in the Android Keystore, and sends a CSR with the code. The hub signs a client cert and the app pins the hub CA. Per-phone revocation.
+- **At home:** the app talks to the hub on the LAN directly. WebRTC finds LAN candidates automatically.
+- **App UX:** biometric confirmation before opening the garage. **Linked devices** in the hub config (`garage_door → camera: garage_cam, region: {...}`), so tapping close also starts that camera's stream (start WebRTC setup at the same time as sending the command).
+- **Alerts:** FCM sent from the hub (works when the app is closed); ntfy as the interim channel.
+- An API Gateway WebSocket + Lambda + DynamoDB relay was considered. It works, but has 10-minute idle and 2-hour max connection limits and needs more code. IoT Core is preferred.
+
+## Future: vision-based door state (planned, not now)
+A "virtual sensor" driver on the hub: grab snapshots or substream frames every few seconds, crop a fixed region of interest, classify open/closed/partial (start with reference-image comparison, then a small TFLite/MobileNet model trained on my own camera), debounce, and publish `garage/vision_state`. Auto-label training data using the Meross sensor state. Use it for mismatch alerts and to confirm a close after the command. Keep it local, not cloud vision.
+
+## Implementation plan
+
+**Progress (2026-12-04):**
+- Phase 2 is done on the laptop: the NVR, go2rtc and liveness, but no alerting yet.
+- Phase 3 is done for cameras: the API, the app and hub discovery.
+- Phase 1 (Meross) is done on the laptop: state, open/close, the API and the app, but no alerting yet.
+- Phase 0's Pi/systemd/monitoring is deliberately deferred.
+
+Each phase must be testable by me and have automated down-detection. **Rule: alerts come from outside the thing being watched.** Every driver has automated tests against **recorded real device traffic**.
+
+0. **Foundations:** Pi, repo, hub as a systemd service, structured logs, DHCP reservations, cameras set to H.264. *Monitoring:* hub pings healthchecks.io every minute (dead-man's switch), alerts via ntfy. *Verify:* unplug the Pi and the alert fires.
+1. **Meross driver (LAN):** CLI to read state and open/close. *Verify:* moving the door by hand changes the state; open and close work. *Monitoring:* device unreachable N times → alert. Record traffic as test fixtures (meross_lan tracing helps).
+2. **Dahua driver (LAN):** snapshots, event stream, go2rtc. *Verify:* snapshot saved, walking past logs an event, stream plays in the go2rtc UI. *Monitoring:* event stream down or stale snapshots → alert.
+3. **Hub API + Android app on Wi-Fi:** REST/WebSocket, `/health`, door state and controls, live view. *Verify:* everything works from the phone on Wi-Fi.
+4. **Pairing + mTLS:** hub CA, QR pairing, Keystore cert, revocation. *Verify:* curl without a cert is rejected; a revoked phone is rejected.
+5. **IoT Core remote control:** provisioning, topics, shadow, expiring commands. *Verify:* open the garage on mobile data; a stale command is rejected. *Monitoring:* IoT disconnect event → rule → alert; a scheduled Lambda sends an echo round-trip every 5 minutes.
+6. **Remote video:** WebRTC signaling over IoT Core with STUN. *Verify:* stream works on several networks. *Monitoring:* log connection type (host/srflx/relay) and failures; alert on repeated failures; use the data to decide on TURN.
+7. **FCM push + linked devices** (close → stream). *Verify:* motion notification arrives with the app closed. FCM replaces ntfy.
+8. **Later:** vision door state, Matter/HAP/ONVIF drivers, multi-user, optional relay for other users.
+
+## Still to find out
+- Whether the connection is behind CGNAT (compare the router's WAN IP with whatismyip). This only matters for the port-forward alternative.
+
+Dahua is done: models, RTSP URLs and codecs are checked (all H.264).

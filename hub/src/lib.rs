@@ -1,0 +1,8 @@
+//! home_command hub: device drivers, the internal event bus and the app API.
+
+pub mod api;
+pub mod config;
+pub mod dahua;
+pub mod discovery;
+pub mod events;
+pub mod meross;

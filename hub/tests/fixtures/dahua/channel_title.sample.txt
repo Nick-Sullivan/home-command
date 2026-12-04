@@ -1,0 +1,4 @@
+table.ChannelTitle[0].Name=Garage
+table.ChannelTitle[1].Name=Driveway
+table.ChannelTitle[2].Name=Back Yard
+table.ChannelTitle[10].Name=CAM 11

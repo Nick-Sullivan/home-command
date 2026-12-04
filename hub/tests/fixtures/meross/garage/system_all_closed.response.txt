@@ -1,0 +1,5 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Connection: close
+
+{"header":{"messageId":"709caa1e925d41797483ed56431c5707","namespace":"Appliance.System.All","method":"GETACK","payloadVersion":1,"from":"/appliance/00000000000000000000000000000001/publish","uuid":"00000000000000000000000000000001","timestamp":1796027365,"timestampMs":352,"sign":"52656d348fdb3d45ef89fe99217bf154"},"payload":{"all":{"system":{"hardware":{"type":"msg100","subType":"us","version":"7.0.0","chipType":"rtl8710cm","uuid":"00000000000000000000000000000001","macAddress":"00:00:00:00:00:01"},"firmware":{"version":"7.1.2","homekitVersion":"6.3","compileTime":"2026/05/13-10:10:17","encrypt":1,"wifiMac":"00:00:00:00:00:02","innerIp":"192.168.1.30","server":"mqtt-ap-v2.meross.com","port":443,"userId":1000000},"time":{"timestamp":1796027365,"timezone":"UTC","timeRule":[]},"online":{"status":1,"bindId":"XXXXXXXXXXXXXXXX","who":1}},"digest":{"garageDoor":[{"channel":0,"open":0,"lmTime":1795986084}]}}}}

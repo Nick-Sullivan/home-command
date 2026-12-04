@@ -1,0 +1,423 @@
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use futures_util::StreamExt;
+use reqwest::header;
+use tokio::io::AsyncWriteExt;
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
+
+use hub::api::ApiState;
+use hub::config::Config;
+use hub::dahua::events::{
+    DahuaEvent, StreamParser, attach_path, boundary_from_content_type, parse_part,
+};
+use hub::dahua::watch::{WatchOptions, watch};
+use hub::dahua::{self, DahuaClient};
+use hub::discovery;
+use hub::events::EventBus;
+use hub::meross::{self, MerossClient, Position};
+
+#[derive(Parser)]
+#[command(about = "home_command hub")]
+struct Cli {
+    /// Path to hub.toml.
+    #[arg(
+        long,
+        global = true,
+        default_value = "config/hub.toml",
+        env = "HUB_CONFIG"
+    )]
+    config: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Talk to one Dahua device (NVR or camera). `<target>` is a device name
+    /// from hub.toml, or a camera name (which picks its device and channel).
+    Dahua {
+        #[command(subcommand)]
+        command: DahuaCommand,
+    },
+    /// Talk to the Meross garage door opener. `<door>` is its name from
+    /// hub.toml.
+    Meross {
+        #[command(subcommand)]
+        command: MerossCommand,
+    },
+    /// Run the hub: watch every configured device and log events.
+    Run,
+}
+
+#[derive(Subcommand)]
+enum MerossCommand {
+    /// Model, firmware and uuid. A quick check that the key works.
+    Info { door: String },
+    /// Open or closed, and when it last changed.
+    State { door: String },
+    /// Open the door: one command, then wait for it to get there.
+    Open {
+        door: String,
+        /// Don't ask first.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Close the door: one command, then wait for it to get there.
+    Close {
+        door: String,
+        /// Don't ask first.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum DahuaCommand {
+    /// Model, serial and firmware. A quick check that auth works.
+    Info { target: String },
+    /// Channel numbers and the titles set on the device.
+    Channels { target: String },
+    /// Codec, resolution and fps of each stream; warns about H.265.
+    Codecs { target: String },
+    /// Save a JPEG snapshot of one channel.
+    Snapshot {
+        target: String,
+        /// Channel, when `target` is a device rather than a camera.
+        #[arg(short, long)]
+        channel: Option<u32>,
+        #[arg(short, long, default_value = "snapshot.jpg")]
+        output: PathBuf,
+    },
+    /// Attach to the event stream and print events until Ctrl+C.
+    Events {
+        target: String,
+        /// Also write the raw stream bytes here, for test fixtures.
+        #[arg(long)]
+        record: Option<PathBuf>,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+    let cli = Cli::parse();
+    let config = Config::load(&cli.config)?;
+    match cli.command {
+        Command::Dahua { command } => run_dahua(&config, command).await,
+        Command::Meross { command } => run_meross(&config, command).await,
+        Command::Run => run_hub(&config).await,
+    }
+}
+
+async fn run_meross(config: &Config, command: MerossCommand) -> Result<()> {
+    let (name, target, yes) = match command {
+        MerossCommand::Info { door } => {
+            let client = MerossClient::from_config(config.door(&door)?)?;
+            let info = meross::door::system_all(&client).await?;
+            let show = |v: Option<String>| v.unwrap_or_else(|| "?".into());
+            println!("model:    {}", show(info.model));
+            println!("hardware: {}", show(info.hardware));
+            println!("firmware: {}", show(info.firmware));
+            println!("uuid:     {}", show(info.uuid));
+            return Ok(());
+        }
+        MerossCommand::State { door } => {
+            let door = config.door(&door)?;
+            let client = MerossClient::from_config(door)?;
+            let state = meross::door::state(&client, door.channel).await?;
+            let ago = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs()
+                .saturating_sub(state.changed_at);
+            println!(
+                "{}: {} (changed {} min ago)",
+                door.name,
+                state.position,
+                ago / 60
+            );
+            return Ok(());
+        }
+        MerossCommand::Open { door, yes } => (door, Position::Open, yes),
+        MerossCommand::Close { door, yes } => (door, Position::Closed, yes),
+    };
+    let door = config.door(&name)?;
+    let client = MerossClient::from_config(door)?;
+    let verb = if target == Position::Open {
+        "open"
+    } else {
+        "close"
+    };
+    if !yes {
+        println!(
+            "This will {verb} {} at {}. Check the doorway is clear. Type yes to go on:",
+            door.name, door.host
+        );
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if answer.trim() != "yes" {
+            bail!("not confirmed; nothing sent");
+        }
+    }
+    let outcome = meross::door::operate(
+        &client,
+        door.channel,
+        target,
+        &meross::door::OperateOptions::default(),
+    )
+    .await?;
+    match outcome {
+        meross::door::Outcome::AlreadyThere(_) => {
+            println!("{} is already {target}; nothing sent", door.name)
+        }
+        meross::door::Outcome::Moved(_) => println!("{} is {target}", door.name),
+    }
+    Ok(())
+}
+
+async fn run_dahua(config: &Config, command: DahuaCommand) -> Result<()> {
+    match command {
+        DahuaCommand::Info { target } => {
+            let client = DahuaClient::from_config(config.target(&target)?.device)?;
+            let info = dahua::info::fetch(&client).await?;
+            let show = |v: Option<String>| v.unwrap_or_else(|| "?".into());
+            println!("type:     {}", show(info.device_type));
+            println!("serial:   {}", show(info.serial));
+            println!("firmware: {}", show(info.software_version));
+        }
+        DahuaCommand::Channels { target } => {
+            let device = config.target(&target)?.device;
+            let client = DahuaClient::from_config(device)?;
+            for (channel, title) in dahua::channels::fetch(&client).await? {
+                let name = device.camera_name(channel);
+                println!("channel {channel:>2}  {title:<24} hub name: {name}");
+            }
+        }
+        DahuaCommand::Codecs { target } => {
+            let target = config.target(&target)?;
+            let client = DahuaClient::from_config(target.device)?;
+            let encode = dahua::encode::fetch(&client).await?;
+            if encode.streams.is_empty() && encode.unavailable.is_empty() {
+                bail!("device returned no Encode config");
+            }
+            for s in &encode.streams {
+                let channel = s.channel_index + 1;
+                if target.channel.is_some_and(|c| c != channel) {
+                    continue;
+                }
+                let res = match (s.width, s.height) {
+                    (Some(w), Some(h)) => format!("{w}x{h}"),
+                    _ => "?".into(),
+                };
+                println!(
+                    "{:<14} {:<4} {:<8} {:<10} {:>4} fps{}{}",
+                    target.device.camera_name(channel),
+                    s.name(),
+                    s.compression,
+                    res,
+                    // Some firmware says "25.000000".
+                    s.fps
+                        .as_deref()
+                        .and_then(|f| f.parse::<f32>().ok())
+                        .map_or("?".into(), |f| f.to_string()),
+                    if s.enabled { "" } else { "  (disabled)" },
+                    if s.is_h265() && s.enabled {
+                        "  <- H.265: switch to H.264"
+                    } else {
+                        ""
+                    },
+                );
+            }
+            let unavailable: Vec<_> = encode
+                .unavailable
+                .iter()
+                .map(|i| i + 1)
+                .filter(|ch| target.channel.is_none_or(|c| c == *ch))
+                .map(|ch| target.device.camera_name(ch))
+                .collect();
+            if !unavailable.is_empty() {
+                println!("no encode config (empty slot or camera unreachable): {unavailable:?}");
+            }
+        }
+        DahuaCommand::Snapshot {
+            target,
+            channel,
+            output,
+        } => {
+            let target = config.target(&target)?;
+            let Some(channel) = channel.or(target.channel) else {
+                bail!("{} is a device: pass --channel N", target.device.name);
+            };
+            let client = DahuaClient::from_config(target.device)?;
+            let (content_type, bytes) = client.get_bytes(&dahua::snapshot_path(channel)).await?;
+            if !bytes.starts_with(&[0xFF, 0xD8]) {
+                bail!(
+                    "device did not return a JPEG (content-type {:?}, {} bytes)",
+                    content_type,
+                    bytes.len()
+                );
+            }
+            tokio::fs::write(&output, &bytes).await?;
+            println!("saved {} ({} bytes)", output.display(), bytes.len());
+        }
+        DahuaCommand::Events { target, record } => {
+            let client = DahuaClient::from_config(config.target(&target)?.device)?;
+            stream_events(&client, record).await?;
+        }
+    }
+    Ok(())
+}
+
+/// One attach, no reconnect: for watching and recording by hand.
+async fn stream_events(client: &DahuaClient, record: Option<PathBuf>) -> Result<()> {
+    let resp = client.get_stream(&attach_path(5)).await?;
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let boundary = boundary_from_content_type(&content_type).unwrap_or_else(|| "myboundary".into());
+    let mut file = match &record {
+        Some(path) => {
+            let mut f = tokio::fs::File::create(path)
+                .await
+                .with_context(|| format!("creating {}", path.display()))?;
+            // First line records the content type, so tests know the boundary.
+            f.write_all(format!("{content_type}\n").as_bytes()).await?;
+            Some(f)
+        }
+        None => None,
+    };
+    println!("attached (boundary {boundary:?}); Ctrl+C to stop");
+
+    let mut parser = StreamParser::new(&boundary);
+    let mut body = resp.bytes_stream();
+    loop {
+        let chunk = tokio::select! {
+            c = body.next() => c,
+            _ = tokio::signal::ctrl_c() => break,
+        };
+        let Some(chunk) = chunk else {
+            println!("device closed the stream");
+            break;
+        };
+        let chunk = chunk?;
+        if let Some(f) = file.as_mut() {
+            f.write_all(&chunk).await?;
+        }
+        for part in parser.push(&chunk) {
+            for event in parse_part(&part) {
+                match event {
+                    DahuaEvent::Heartbeat => println!("  (heartbeat)"),
+                    DahuaEvent::Event {
+                        code,
+                        action,
+                        index,
+                        data,
+                    } => {
+                        let data = data.map(|d| format!(" data={}", d.replace('\n', " ")));
+                        println!("{code} {action} index={index}{}", data.unwrap_or_default());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(mut f) = file {
+        f.flush().await?;
+        println!("recorded to {}", record.unwrap().display());
+    }
+    Ok(())
+}
+
+async fn run_hub(config: &Config) -> Result<()> {
+    if config.dahua.is_empty() && config.meross.is_empty() {
+        bail!("no devices configured");
+    }
+    let bus = EventBus::new();
+    let mut log = bus.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match log.recv().await {
+                Ok(event) => {
+                    info!(event = %serde_json::to_string(&event).unwrap_or_default(), "hub event")
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    warn!(missed = n, "event logger fell behind")
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    for device in &config.dahua {
+        let client = DahuaClient::from_config(device)?;
+        info!(device = %device.name, host = %device.host, cameras = ?device.cameras, "watching");
+        tokio::spawn(watch(
+            device.clone(),
+            client,
+            bus.clone(),
+            WatchOptions::default(),
+        ));
+    }
+
+    let listener = tokio::net::TcpListener::bind(&config.api.listen)
+        .await
+        .with_context(|| format!("serving the app API on {}", config.api.listen))?;
+    info!(listen = %config.api.listen, go2rtc = %config.api.go2rtc, "app API");
+    let port = listener.local_addr()?.port();
+    let mut state = ApiState::new(config.camera_names(), &config.api.go2rtc);
+    if let Some(door) = config.meross.first() {
+        let client = std::sync::Arc::new(MerossClient::from_config(door)?);
+        let status = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));
+        info!(door = %door.name, host = %door.host, "watching garage door");
+        tokio::spawn(meross::watch::watch(
+            door.name.clone(),
+            door.channel,
+            client.clone(),
+            bus.clone(),
+            status.clone(),
+            meross::watch::WatchOptions::default(),
+        ));
+        state = state.with_garage_door(hub::api::GarageDoor {
+            name: door.name.clone(),
+            channel: door.channel,
+            camera: door.camera.clone(),
+            client,
+            status,
+            operate: meross::door::OperateOptions::default(),
+            busy: Default::default(),
+        });
+    }
+    let api = hub::api::serve(listener, state);
+
+    // So the app can find the hub; without it the address is typed in.
+    let name = config
+        .hub
+        .name
+        .clone()
+        .unwrap_or_else(discovery::default_name);
+    let advertiser = match discovery::Advertiser::start(&name, port) {
+        Ok(a) => Some(a),
+        Err(e) => {
+            warn!("not discoverable on the network: {e:#}");
+            None
+        }
+    };
+
+    let result = tokio::select! {
+        result = api => result.context("app API stopped"),
+        result = tokio::signal::ctrl_c() => result.map_err(Into::into),
+    };
+    info!("shutting down");
+    if let Some(a) = advertiser {
+        a.stop();
+    }
+    result
+}

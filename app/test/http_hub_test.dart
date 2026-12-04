@@ -1,0 +1,210 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:home_command/hub/http_hub.dart';
+import 'package:home_command/hub/hub.dart';
+import 'package:home_command/hub/hub_finder.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+/// Replies shaped like the real hub API (`hub/src/api.rs`, checked live
+/// against the hub on 2026-11-29).
+void main() {
+  test('cameras are read in order, skipping malformed entries', () async {
+    late Uri asked;
+    final hub = HttpHub(
+      '192.168.1.10:8080',
+      client: MockClient((req) async {
+        asked = req.url;
+        return http.Response(
+          '[{"name":"front","live":true},{"name":"alfresco","live":false},'
+          '{"oops":1},{"name":"water_feature","live":true}]',
+          200,
+        );
+      }),
+    );
+    expect(await hub.cameras(), const [
+      Camera(name: 'front', live: true),
+      Camera(name: 'alfresco', live: false),
+      Camera(name: 'water_feature', live: true),
+    ]);
+    expect(asked.toString(), 'http://192.168.1.10:8080/api/cameras');
+  });
+
+  test('an offer is posted as JSON and the answer comes back', () async {
+    late http.Request sent;
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient((req) async {
+        sent = req;
+        return http.Response('{"type":"answer","sdp":"v=0 answer"}', 200);
+      }),
+    );
+    final answer = await hub.answer('garage', (type: 'offer', sdp: 'v=0 x'));
+    expect(answer, (type: 'answer', sdp: 'v=0 answer'));
+    expect(sent.method, 'POST');
+    expect(sent.url.path, '/api/cameras/garage/webrtc');
+    expect(sent.headers['Content-Type'], startsWith('application/json'));
+    expect(jsonDecode(sent.body), {'type': 'offer', 'sdp': 'v=0 x'});
+  });
+
+  test('the hub\'s own error message is passed on', () async {
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient(
+        (_) async =>
+            http.Response('{"error":"no camera named \\"porch\\""}', 404),
+      ),
+    );
+    await expectLater(
+      hub.answer('porch', (type: 'offer', sdp: 'x')),
+      throwsA(
+        isA<HubException>().having(
+          (e) => e.message,
+          'message',
+          'no camera named "porch"',
+        ),
+      ),
+    );
+  });
+
+  test('an unreachable hub, or a non-JSON reply, is a HubException', () async {
+    final unreachable = HttpHub(
+      '10.0.0.9:8080',
+      client: MockClient((_) async => throw http.ClientException('refused')),
+    );
+    await expectLater(
+      unreachable.cameras(),
+      throwsA(
+        isA<HubException>().having(
+          (e) => e.message,
+          'message',
+          "Can't reach the hub at 10.0.0.9:8080.",
+        ),
+      ),
+    );
+
+    final garbled = HttpHub(
+      'h:8080',
+      client: MockClient((_) async => http.Response('<html>', 200)),
+    );
+    await expectLater(garbled.cameras(), throwsA(isA<HubException>()));
+  });
+
+  test('camera titles read naturally', () {
+    expect(
+      const Camera(name: 'water_feature', live: true).title,
+      'Water feature',
+    );
+    expect(const Camera(name: 'garage', live: true).title, 'Garage');
+  });
+
+  test('isUp is true only for the hub\'s own health reply', () async {
+    HttpHub replying(String body, [int status = 200]) => HttpHub(
+      'h:8080',
+      client: MockClient((req) async {
+        expect(req.url.path, '/api/health');
+        return http.Response(body, status);
+      }),
+    );
+    expect(await replying('{"ok":true}').isUp(), isTrue);
+    expect(await replying('{"ok":false}').isUp(), isFalse);
+    expect(await replying('<html>').isUp(), isFalse);
+    expect(await replying('{"ok":true}', 500).isUp(), isFalse);
+    final refused = HttpHub(
+      'h:8080',
+      client: MockClient((_) async => throw http.ClientException('refused')),
+    );
+    expect(await refused.isUp(), isFalse);
+  });
+
+  test('the first address of a found hub that answers is used', () async {
+    final up = {'192.168.1.10:8080'};
+    final tried = <String>[];
+    Hub hubAt(String address) => HttpHub(
+      address,
+      client: MockClient((_) async {
+        tried.add(address);
+        return up.contains(address)
+            ? http.Response('{"ok":true}', 200)
+            : throw http.ClientException('unreachable');
+      }),
+    );
+    const found = FoundHub(
+      name: 'LAPTOP',
+      addresses: ['172.20.0.1:8080', '192.168.1.10:8080', '10.0.0.5:8080'],
+    );
+    expect(await reachableAddress(found, hubAt), '192.168.1.10:8080');
+    // Stops at the first that answers.
+    expect(tried, ['172.20.0.1:8080', '192.168.1.10:8080']);
+
+    up.clear();
+    expect(await reachableAddress(found, hubAt), isNull);
+  });
+
+  test('the garage door is read; unknown states read as unknown', () async {
+    String reply = '{"name":"garage_door","state":"closed","online":true}';
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient((req) async {
+        expect(req.url.path, '/api/garage-door');
+        return http.Response(reply, 200);
+      }),
+    );
+    expect(
+      await hub.garageDoor(),
+      const GarageDoor(
+        name: 'garage_door',
+        position: DoorPosition.closed,
+        online: true,
+      ),
+    );
+    reply = '{"name":"garage_door","state":"unknown","online":false}';
+    expect((await hub.garageDoor()).position, DoorPosition.unknown);
+    reply =
+        '{"name":"garage_door","state":"open","online":true,'
+        '"camera":"garage"}';
+    expect((await hub.garageDoor()).camera, 'garage');
+  });
+
+  test('closing posts {"action":"close"} and returns the new state', () async {
+    late http.Request sent;
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient((req) async {
+        sent = req;
+        return http.Response(
+          '{"name":"garage_door","state":"closed","online":true}',
+          200,
+        );
+      }),
+    );
+    final door = await hub.moveGarageDoor(DoorPosition.closed);
+    expect(door.position, DoorPosition.closed);
+    expect(sent.method, 'POST');
+    expect(sent.url.path, '/api/garage-door');
+    expect(jsonDecode(sent.body), {'action': 'close'});
+  });
+
+  test('a door that didn\'t get there passes on the hub\'s message', () async {
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient(
+        (_) async => http.Response(
+          '{"error":"The door is still open after 45s.","state":"open"}',
+          504,
+        ),
+      ),
+    );
+    await expectLater(
+      hub.moveGarageDoor(DoorPosition.closed),
+      throwsA(
+        isA<HubException>().having(
+          (e) => e.message,
+          'message',
+          'The door is still open after 45s.',
+        ),
+      ),
+    );
+  });
+}

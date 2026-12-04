@@ -1,0 +1,1 @@
+{"header":{"messageId":"909b2e6d05440d2f367da83fcc6f557b","namespace":"Appliance.GarageDoor.Config","method":"GET","payloadVersion":1,"from":"http://192.168.1.30/config","timestamp":1796027376,"timestampMs":0,"sign":"3ec569e72004f1e67fc433c8a15bfebd"},"payload":{}}

@@ -59,7 +59,7 @@ Nothing keeps running between sessions. From the repo root, in the Bash tool:
 - The Garage camera (channel 3) stamps only keyframes with a new RTP
   timestamp (every ~4.5 s), so WebRTC shows a frozen picture. go2rtc pulls it
   through ffmpeg with arrival-time timestamps (`#input=rtsp/wallclock`,
-  video copied, not re-encoded), so `tools/ffmpeg.exe` is required. Check any
+  video copied, not re-encoded), so `tools/ffmpeg.exe` is required. go2rtc preloads it (keeps it running) because starting that pipeline cold took 8-9.5 s. Check any
   camera with: `tools/ffmpeg.exe -rtsp_transport tcp -copyts -i <rtsp url>
   -map 0:v -c copy -f framecrc -` and look for repeated pts values.
 - go2rtc's local RTSP listener is on 18554: the Android emulator holds 8554.

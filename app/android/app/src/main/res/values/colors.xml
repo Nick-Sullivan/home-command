@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dusk: the icon's charcoal, and the app's darkest surface for the splash. -->
+    <color name="ic_launcher_background">#2E313A</color>
+    <color name="launch_background">#24272F</color>
+</resources>

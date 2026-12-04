@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before Android 8 (no adaptive icons): the same dish on a round charcoal
+     tile, cropped to the middle 72 units as an adaptive icon would be. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <path android:pathData="M0,36 A36,36 0 1 0 72,36 A36,36 0 1 0 0,36 Z" android:fillColor="#2E313A" />
+    <group android:translateX="-18" android:translateY="-18">
+        <path android:pathData="M45,63 L41,76" android:strokeColor="#EBE7DF" android:strokeWidth="5" android:strokeLineCap="round" />
+        <path android:pathData="M36,74 H48 A3,3 0 0 1 48,80 H36 A3,3 0 0 1 36,74 Z" android:fillColor="#EBE7DF" />
+        <path android:pathData="M36,40 A24,24 0 0 0 68,72 Z" android:fillColor="#EBE7DF" />
+        <path android:pathData="M52,56 L62,46" android:strokeColor="#EBE7DF" android:strokeWidth="3.6" android:strokeLineCap="round" />
+        <path android:pathData="M58.8,45 A4.2,4.2 0 1 0 67.2,45 A4.2,4.2 0 1 0 58.8,45 Z" android:fillColor="#D6926F" />
+        <path android:pathData="M63,36 A9,9 0 0 1 72,45" android:strokeColor="#D6926F" android:strokeWidth="4" android:strokeLineCap="round" />
+        <path android:pathData="M63,28 A17,17 0 0 1 80,45" android:strokeColor="#D6926F" android:strokeWidth="4" android:strokeLineCap="round" />
+    </group>
+</vector>

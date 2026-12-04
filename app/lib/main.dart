@@ -39,6 +39,24 @@ class MyApp extends StatelessWidget {
   /// Finds hubs on the network; swapped for a fake in tests.
   final HubFinder finder;
 
+  /// "Dusk", the launcher icon's colours: charcoal surfaces, an off-white
+  /// like the dish, and terracotta like its signal.
+  static final duskScheme =
+      ColorScheme.fromSeed(
+        seedColor: const Color(0xFFD6926F),
+        brightness: Brightness.dark,
+      ).copyWith(
+        primary: const Color(0xFFD6926F),
+        onPrimary: const Color(0xFF2E313A),
+        surface: const Color(0xFF24272F),
+        onSurface: const Color(0xFFEBE7DF),
+        surfaceContainerLowest: const Color(0xFF1F2228),
+        surfaceContainerLow: const Color(0xFF292C34),
+        surfaceContainer: const Color(0xFF2E313A),
+        surfaceContainerHigh: const Color(0xFF33363F),
+        surfaceContainerHighest: const Color(0xFF393D47),
+      );
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -46,12 +64,7 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       // Dark, like the camera views it mostly shows.
       themeMode: ThemeMode.dark,
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.teal,
-          brightness: Brightness.dark,
-        ),
-      ),
+      darkTheme: ThemeData(colorScheme: duskScheme),
       home: ListenableBuilder(
         listenable: settings,
         builder: (context, _) {

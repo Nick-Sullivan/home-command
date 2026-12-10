@@ -13,6 +13,11 @@
 //!   command is already running, 504 if the door didn't get there in its
 //!   travel time, 502 if the opener is unreachable. 404 if no door is
 //!   configured.
+//! - `GET  /api/lights`               → `[{"name": "driveway_lights", "on": true|false|null, "online": true}, ...]`
+//!   (`on` is null until the plug has been read)
+//! - `POST /api/lights/{name}` with `{"on": true|false}` → that light, once
+//!   the plug reads back switched. 404 for an unknown light, 502 if the plug
+//!   is unreachable or didn't switch.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +33,9 @@ use serde_json::json;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
+use crate::kasa::KasaClient;
+use crate::kasa::plug;
+use crate::kasa::watch::LightStatus;
 use crate::meross::MerossClient;
 use crate::meross::Position;
 use crate::meross::door::{self, OperateError, OperateOptions, Outcome};
@@ -45,6 +53,16 @@ struct Inner {
     go2rtc: String,
     http: reqwest::Client,
     garage_door: Option<GarageDoor>,
+    /// In the order the app shows them.
+    lights: Vec<Light>,
+}
+
+/// A light on a Kasa plug, as the API drives it.
+pub struct Light {
+    pub name: String,
+    pub client: Arc<KasaClient>,
+    /// Shared with the plug's watcher, which keeps it current.
+    pub status: Arc<watch::Sender<LightStatus>>,
 }
 
 /// The garage door, as the API drives it.
@@ -74,8 +92,17 @@ impl ApiState {
                 go2rtc: go2rtc.into().trim_end_matches('/').to_string(),
                 http,
                 garage_door: None,
+                lights: Vec::new(),
             }),
         }
+    }
+
+    pub fn with_light(mut self, light: Light) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("set up before the state is shared")
+            .lights
+            .push(light);
+        self
     }
 
     pub fn with_garage_door(mut self, door: GarageDoor) -> Self {
@@ -95,7 +122,65 @@ pub fn router(state: ApiState) -> Router {
             "/api/garage-door",
             get(garage_door).post(operate_garage_door),
         )
+        .route("/api/lights", get(lights))
+        .route("/api/lights/{name}", post(switch_light))
         .with_state(state)
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LightView {
+    pub name: String,
+    /// `None` until the plug has been read.
+    pub on: Option<bool>,
+    pub online: bool,
+}
+
+fn light_view(light: &Light) -> LightView {
+    let status = *light.status.borrow();
+    LightView {
+        name: light.name.clone(),
+        on: status.on,
+        online: status.online,
+    }
+}
+
+async fn lights(State(state): State<ApiState>) -> Json<Vec<LightView>> {
+    Json(state.inner.lights.iter().map(light_view).collect())
+}
+
+#[derive(Debug, Deserialize)]
+struct Switch {
+    on: bool,
+}
+
+async fn switch_light(
+    State(state): State<ApiState>,
+    Path(name): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(light) = state.inner.lights.iter().find(|l| l.name == name) else {
+        return error(StatusCode::NOT_FOUND, format!("no light named {name:?}"));
+    };
+    let Ok(Switch { on }) = serde_json::from_slice(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            r#"expected {"on":true} or {"on":false}"#,
+        );
+    };
+    info!(light = %light.name, on, "light switched from the app");
+    match plug::set(&light.client, on).await {
+        Ok(info) => {
+            light.status.send_modify(|s| {
+                s.online = true;
+                s.on = Some(info.on);
+            });
+            Json(light_view(light)).into_response()
+        }
+        Err(e) => {
+            warn!(light = %light.name, %e, "switching the light failed");
+            error(StatusCode::BAD_GATEWAY, format!("{}: {e}", light.name))
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]

@@ -30,6 +30,9 @@ pub enum HubEvent {
     /// The garage door was seen open or closed (on change only).
     #[serde(rename = "garage_door.state")]
     GarageDoor { door: String, state: Position },
+    /// A light was seen on or off (on change only, whoever switched it).
+    #[serde(rename = "light.state")]
+    Light { light: String, on: bool },
 }
 
 impl HubEvent {

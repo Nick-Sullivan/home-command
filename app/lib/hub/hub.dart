@@ -1,6 +1,13 @@
 /// The home hub, as the app sees it: the only thing the app talks to.
 library;
 
+/// How a hub name is shown: `water_feature` → `Water feature`.
+String titleFromName(String name) {
+  final words = name.replaceAll('_', ' ').trim();
+  if (words.isEmpty) return name;
+  return words[0].toUpperCase() + words.substring(1);
+}
+
 /// A camera the hub knows about.
 class Camera {
   const Camera({required this.name, required this.live});
@@ -12,11 +19,7 @@ class Camera {
   final bool live;
 
   /// How it's shown: `water_feature` → `Water feature`.
-  String get title {
-    final words = name.replaceAll('_', ' ').trim();
-    if (words.isEmpty) return name;
-    return words[0].toUpperCase() + words.substring(1);
-  }
+  String get title => titleFromName(name);
 
   static Camera? fromJson(Object? json) {
     if (json case {'name': String name, 'live': bool live}) {
@@ -97,6 +100,49 @@ class GarageDoor {
       'GarageDoor($name, $position, online: $online, camera: $camera)';
 }
 
+/// A light on a smart plug, as the hub last saw it.
+class Light {
+  const Light({required this.name, required this.on, required this.online});
+
+  /// The hub's name for it, e.g. `driveway_lights`.
+  final String name;
+
+  /// `null` until the hub has read the plug.
+  final bool? on;
+
+  /// Whether the hub can reach the plug right now.
+  final bool online;
+
+  String get title => titleFromName(name);
+
+  static Light? fromJson(Object? json) {
+    if (json case {'name': String name, 'online': bool online}) {
+      return Light(
+        name: name,
+        on: switch (json['on']) {
+          final bool on => on,
+          _ => null,
+        },
+        online: online,
+      );
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is Light &&
+      other.name == name &&
+      other.on == on &&
+      other.online == online;
+
+  @override
+  int get hashCode => Object.hash(name, on, online);
+
+  @override
+  String toString() => 'Light($name, on: $on, online: $online)';
+}
+
 /// One side of a WebRTC handshake.
 typedef SessionDescription = ({String type, String sdp});
 
@@ -126,4 +172,11 @@ abstract interface class Hub {
   /// Opens or closes the garage door ([to] is open or closed). Completes
   /// once it gets there, which takes up to a minute; throws if it doesn't.
   Future<GarageDoor> moveGarageDoor(DoorPosition to);
+
+  /// The lights, in the order to show them.
+  Future<List<Light>> lights();
+
+  /// Switches the light called [name] on or off. Completes once the plug
+  /// reads back switched; throws if it doesn't.
+  Future<Light> switchLight(String name, {required bool on});
 }

@@ -1,0 +1,5 @@
+# Loaded after go2rtc.yaml on the Pi (see deploy/go2rtc.service); only the
+# differences from the laptop go here.
+
+ffmpeg:
+  bin: ffmpeg                # from apt, not tools/ffmpeg.exe

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../cameras/camera_list.dart';
 import '../garage/garage_door_screen.dart';
 import '../hub/hub.dart';
+import '../lights/lights_screen.dart';
 import '../video/stream_player.dart';
 
 /// The first screen: one tile per thing the hub looks after. New features
@@ -57,6 +58,12 @@ class HomeScreen extends StatelessWidget {
               context,
               GarageDoorScreen(hub: hub, playerFor: playerFor),
             ),
+          ),
+          _Tile(
+            key: const ValueKey(('home', 'lights')),
+            icon: Icons.lightbulb_outline,
+            label: 'Lights',
+            onTap: () => _push(context, LightsScreen(hub: hub)),
           ),
         ],
       ),

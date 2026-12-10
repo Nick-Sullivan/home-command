@@ -91,6 +91,29 @@ class HttpHub implements Hub {
         (throw const HubException('The hub sent a bad reply.'));
   }
 
+  @override
+  Future<List<Light>> lights() async {
+    final body = await _send(() => _client.get(_uri('/api/lights')));
+    if (body is! List) throw const HubException('The hub sent a bad reply.');
+    return [
+      for (final item in body)
+        if (Light.fromJson(item) case final light?) light,
+    ];
+  }
+
+  @override
+  Future<Light> switchLight(String name, {required bool on}) async {
+    final body = await _send(
+      () => _client.post(
+        _uri('/api/lights/${Uri.encodeComponent(name)}'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'on': on}),
+      ),
+    );
+    return Light.fromJson(body) ??
+        (throw const HubException('The hub sent a bad reply.'));
+  }
+
   /// Sends a request and decodes the JSON reply, turning every failure into
   /// a [HubException].
   Future<Object?> _send(

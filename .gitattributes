@@ -1,2 +1,5 @@
 # Device captures are byte-for-byte (CRLF headers included): never convert.
 hub/tests/fixtures/** -text
+# Run on the Pi: keep LF even with core.autocrlf.
+*.sh text eol=lf
+*.service text eol=lf

@@ -84,10 +84,21 @@ fn dns_label(name: &str) -> String {
 
 /// This computer's name, as a default hub name.
 pub fn default_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .filter(|n| !n.trim().is_empty())
+    pick_name([
+        std::env::var("COMPUTERNAME").ok(),
+        std::env::var("HOSTNAME").ok(),
+        // systemd services on Linux get no HOSTNAME variable.
+        std::fs::read_to_string("/etc/hostname").ok(),
+    ])
+}
+
+/// The first non-blank candidate, trimmed, or `Home hub`.
+fn pick_name(candidates: impl IntoIterator<Item = Option<String>>) -> String {
+    candidates
+        .into_iter()
+        .flatten()
+        .map(|n| n.trim().to_string())
+        .find(|n| !n.is_empty())
         .unwrap_or_else(|| "Home hub".into())
 }
 
@@ -181,5 +192,14 @@ mod tests {
     fn host_labels_are_dns_safe() {
         assert_eq!(dns_label("Nick's Hub!"), "nick-s-hub");
         assert_eq!(dns_label("!!!"), "home-command-hub");
+    }
+
+    #[test]
+    fn the_default_name_falls_back_to_etc_hostname() {
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(pick_name([s("LAPTOP"), None, None]), "LAPTOP");
+        // Under systemd: no env vars, /etc/hostname ends in a newline.
+        assert_eq!(pick_name([None, None, s("homehub\n")]), "homehub");
+        assert_eq!(pick_name([s(" "), None, s("")]), "Home hub");
     }
 }

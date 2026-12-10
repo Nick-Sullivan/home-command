@@ -1,0 +1,16 @@
+[Unit]
+Description=Home Command hub
+Wants=network-online.target
+After=network-online.target go2rtc.service
+
+[Service]
+# @USER@ and @HOME@ are filled in by bootstrap.sh.
+ExecStart=@HOME@/home_command/target/release/hub run
+WorkingDirectory=@HOME@/home_command
+EnvironmentFile=@HOME@/home_command/deploy/hub.env
+User=@USER@
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

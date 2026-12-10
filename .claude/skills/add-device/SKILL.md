@@ -78,6 +78,35 @@ placeholders of the same length (see `hub/tests/fixtures/meross/garage/README.md
 and `192.168.1.x` for addresses. Real addresses live only in the gitignored
 `config/hub.toml`.
 
+## Kasa (done: `hub/src/kasa/`, HS110(AU) hw 2.0 fw 1.5.7)
+
+- Found by Kasa's own UDP discovery: broadcast the encrypted
+  `{"system":{"get_sysinfo":{}}}` (no length prefix) to port 9999. One packet
+  gave the model, firmware and state. Newer Kasa firmware uses KLAP over
+  HTTP with the TP-Link account instead; this one doesn't.
+- TCP 9999: a 4-byte big-endian length, then JSON XOR-encrypted with an
+  autokey starting at 171. No login. Re-framing a decrypted capture
+  reproduced the plug's bytes exactly, so the codec is checked.
+- **The plug keeps the connection open after replying**, so read exactly
+  the prefix's length, not until EOF. The client closes each connection
+  straight away. The plug dropped off Wi-Fi for 1–2 minutes after a capture
+  script had held a connection open for 3 s, so don't hold connections open.
+- Its Wi-Fi is patchy (outdoors, RSSI −61 to −65): pings sometimes fail and
+  it vanishes briefly. The watcher only reports offline after 3 failed
+  10 s polls.
+- `set_relay_state` replies `{"err_code":0}`, and the relay reads back
+  switched on the very next request. Errors are a non-zero `err_code` with
+  `err_msg`.
+- Kasa-app schedules live on the plug (`active_mode: "schedule"`,
+  `next_action`) and run without the app or cloud. The hub leaves them alone;
+  the app polls, so it sees them.
+- Scrub `mac`, `deviceId`, `hwId`, `oemId`, `latitude_i` and `longitude_i`
+  (same length). Scrub before re-encoding, because the identifiers are
+  encrypted on the wire.
+- Write replies were captured from the hub's debug log
+  (`RUST_LOG=info,hub::kasa=debug`) while the user pressed the switch in the
+  app.
+
 ## Meross (done: `hub/src/meross/`, MSG100 fw 7.1.2)
 
 - `POST http://<ip>/config` with signed JSON:

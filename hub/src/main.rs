@@ -17,6 +17,7 @@ use hub::dahua::watch::{WatchOptions, watch};
 use hub::dahua::{self, DahuaClient};
 use hub::discovery;
 use hub::events::EventBus;
+use hub::kasa::{self, KasaClient};
 use hub::meross::{self, MerossClient, Position};
 
 #[derive(Parser)]
@@ -48,8 +49,25 @@ enum Command {
         #[command(subcommand)]
         command: MerossCommand,
     },
+    /// Talk to a Kasa smart plug. `<plug>` is its name from hub.toml.
+    Kasa {
+        #[command(subcommand)]
+        command: KasaCommand,
+    },
     /// Run the hub: watch every configured device and log events.
     Run,
+}
+
+#[derive(Subcommand)]
+enum KasaCommand {
+    /// Model, firmware and the name set in the Kasa app.
+    Info { plug: String },
+    /// On or off.
+    State { plug: String },
+    /// Switch it on, then read it back.
+    On { plug: String },
+    /// Switch it off, then read it back.
+    Off { plug: String },
 }
 
 #[derive(Subcommand)]
@@ -112,8 +130,39 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Dahua { command } => run_dahua(&config, command).await,
         Command::Meross { command } => run_meross(&config, command).await,
+        Command::Kasa { command } => run_kasa(&config, command).await,
         Command::Run => run_hub(&config).await,
     }
+}
+
+async fn run_kasa(config: &Config, command: KasaCommand) -> Result<()> {
+    let on_off = |on: bool| if on { "on" } else { "off" };
+    match command {
+        KasaCommand::Info { plug } => {
+            let client = KasaClient::from_config(config.plug(&plug)?);
+            let info = kasa::plug::sysinfo(&client).await?;
+            let show = |v: Option<String>| v.unwrap_or_else(|| "?".into());
+            println!("model:    {}", show(info.model));
+            println!("hardware: {}", show(info.hardware));
+            println!("firmware: {}", show(info.firmware));
+            println!("alias:    {}", show(info.alias));
+        }
+        KasaCommand::State { plug } => {
+            let plug = config.plug(&plug)?;
+            let info = kasa::plug::sysinfo(&KasaClient::from_config(plug)).await?;
+            println!("{}: {}", plug.name, on_off(info.on));
+        }
+        KasaCommand::On { plug } => switch(config, &plug, true).await?,
+        KasaCommand::Off { plug } => switch(config, &plug, false).await?,
+    }
+    Ok(())
+}
+
+async fn switch(config: &Config, name: &str, on: bool) -> Result<()> {
+    let plug = config.plug(name)?;
+    let info = kasa::plug::set(&KasaClient::from_config(plug), on).await?;
+    println!("{}: {}", plug.name, if info.on { "on" } else { "off" });
+    Ok(())
 }
 
 async fn run_meross(config: &Config, command: MerossCommand) -> Result<()> {
@@ -337,7 +386,7 @@ async fn stream_events(client: &DahuaClient, record: Option<PathBuf>) -> Result<
 }
 
 async fn run_hub(config: &Config) -> Result<()> {
-    if config.dahua.is_empty() && config.meross.is_empty() {
+    if config.dahua.is_empty() && config.meross.is_empty() && config.kasa.is_empty() {
         bail!("no devices configured");
     }
     let bus = EventBus::new();
@@ -393,6 +442,23 @@ async fn run_hub(config: &Config) -> Result<()> {
             status,
             operate: meross::door::OperateOptions::default(),
             busy: Default::default(),
+        });
+    }
+    for plug in &config.kasa {
+        let client = std::sync::Arc::new(KasaClient::from_config(plug));
+        let status = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));
+        info!(light = %plug.name, host = %plug.host, "watching light");
+        tokio::spawn(kasa::watch::watch(
+            plug.name.clone(),
+            client.clone(),
+            bus.clone(),
+            status.clone(),
+            kasa::watch::WatchOptions::default(),
+        ));
+        state = state.with_light(hub::api::Light {
+            name: plug.name.clone(),
+            client,
+            status,
         });
     }
     let api = hub::api::serve(listener, state);

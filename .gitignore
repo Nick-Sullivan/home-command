@@ -9,3 +9,6 @@
 
 # Personal scratch notes (may hold passwords)
 /notes.txt
+
+# Device passwords for the Pi services.
+/deploy/hub.env

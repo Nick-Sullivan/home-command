@@ -7,11 +7,14 @@ Everything runs **on this Windows laptop** on the home Wi-Fi; no Pi yet. Device 
 - **Hub** (Rust, `hub/`; commands in README): talks to the **Dahua NVR**. All cameras are channels on it; see the verify skill for its quirks.
 - **go2rtc** (`config/go2rtc.yaml`) restreams the 6 working cameras. Garage goes through ffmpeg to fix its broken timestamps.
 - **Garage door** (Meross MSG100, `hub/src/meross/`): state polling, open/close with poll-until-there (never resends), `cargo hub meross info|state|open|close`. Open and close were pressed by the user in the app on 2026-12-04 and worked. Quirks are in the add-device skill.
-- **Hub API** on `:8080` (`hub/src/api.rs`): the camera list, the WebRTC handshake passed through to go2rtc, and `GET`/`POST /api/garage-door`.
-- **Android app** (`app/`, package `com.homecommand.app`): Home → Cameras (list → live video) and Garage door (the linked garage camera above the state and one Open/Close button with a confirm dialog). Verified on the phone and the emulator.
+- **Driveway lights** (Kasa HS110 plug, `hub/src/kasa/`): local protocol on TCP 9999, no login. State polling, on/off with read-back, `cargo hub kasa info|state|on|off`. Switched on and off by the user from the app on 2026-12-04. Quirks are in the add-device skill.
+- **Hub API** on `:8080` (`hub/src/api.rs`): the camera list, the WebRTC handshake passed through to go2rtc, `GET`/`POST /api/garage-door`, and `GET /api/lights` / `POST /api/lights/{name}`.
+- **Android app** (`app/`, package `com.homecommand.app`): Home → Cameras (list → live video), Lights (a switch per light), and Garage door (the linked garage camera above the state and one Open/Close button with a confirm dialog). Verified on the phone and the emulator.
 - **Hub discovery**: the hub advertises `_homecommand._tcp` over mDNS and the app's Hub screen lists hubs it finds. Verified on this laptop and on the phone (2026-12-04).
 
-**Not yet:** Pi/systemd, pairing/mTLS, IoT Core/remote, alerts, motion detection (deliberately not built).
+**Pi deploy** (`deploy/`, written 2026-12-06, modelled on `../rpi`): `push.sh` tars the repo to a dedicated Pi (`homehub.local`), `bootstrap.sh` builds the hub there and installs `hub.service` + `go2rtc.service`. Not yet run on a real Pi.
+
+**Not yet:** Pi verified on hardware, pairing/mTLS, IoT Core/remote, alerts, motion detection (deliberately not built).
 
 ## Next
 Phase 1 is done apart from its monitoring (alert after N failed polls). Later, not now: biometric confirmation before opening, and the vision door state. Ask the user which phase to take next.
@@ -57,6 +60,7 @@ Build my own Google Home–style system: an Android app (I'm an experienced Andr
 - **Meross garage door opener** (MSG100, firmware 7.1.2)
 - **Dahua NVR** (firmware 3.203.0000.0, 2017) with 8 cameras as channels: Front, Gate, Garage (3, points at the garage door), Alfresco and Shed (both offline), Backyard, Laundry, Water Feature
 - **Dahua door station** (VTO), not used yet
+- **Kasa HS110(AU) smart plug** (hw 2.0, firmware 1.5.7) switching the driveway lights
 
 ## Decisions so far
 

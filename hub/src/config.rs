@@ -19,6 +19,9 @@ pub struct Config {
     /// Meross garage door openers. One for now (the API serves one door).
     #[serde(default)]
     pub meross: Vec<MerossDoor>,
+    /// Kasa smart plugs, each switching a light.
+    #[serde(default)]
+    pub kasa: Vec<KasaPlug>,
     #[serde(default)]
     pub api: ApiConfig,
     #[serde(default)]
@@ -127,6 +130,28 @@ impl MerossDoor {
     }
 }
 
+/// A Kasa smart plug (e.g. HS110) switching a light, over its local
+/// protocol. No credentials: the plug has no login.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KasaPlug {
+    /// Short name, e.g. `driveway_lights`.
+    pub name: String,
+    pub host: String,
+    #[serde(default = "default_kasa_port")]
+    pub port: u16,
+}
+
+impl KasaPlug {
+    pub fn addr(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+}
+
+fn default_kasa_port() -> u16 {
+    9999
+}
+
 fn default_key_env() -> String {
     "MEROSS_KEY".into()
 }
@@ -183,6 +208,11 @@ impl Config {
                 bail!("name {:?} is used twice", door.name);
             }
         }
+        for plug in &config.kasa {
+            if !names.insert(plug.name.as_str()) {
+                bail!("name {:?} is used twice", plug.name);
+            }
+        }
         if config.meross.len() > 1 {
             bail!("only one [[meross]] garage door is supported for now");
         }
@@ -207,6 +237,15 @@ impl Config {
         }
         let known: Vec<_> = self.meross.iter().map(|d| &d.name).collect();
         bail!("no garage door named {name:?}; configured: {known:?}")
+    }
+
+    /// The Kasa plug with this name.
+    pub fn plug(&self, name: &str) -> Result<&KasaPlug> {
+        if let Some(plug) = self.kasa.iter().find(|p| p.name == name) {
+            return Ok(plug);
+        }
+        let known: Vec<_> = self.kasa.iter().map(|p| &p.name).collect();
+        bail!("no plug named {name:?}; configured: {known:?}")
     }
 
     /// Resolves a device name or a camera name.
@@ -329,6 +368,21 @@ mod tests {
         let two = "[[meross]]\nname='a'\nhost='h'\n[[meross]]\nname='b'\nhost='h'";
         let err = format!("{:#}", Config::parse(two).unwrap_err());
         assert!(err.contains("only one"), "{err}");
+    }
+
+    #[test]
+    fn kasa_plug_defaults_and_unique_names() {
+        let config = Config::parse(&format!(
+            "{NVR}\n[[kasa]]\nname = 'driveway_lights'\nhost = '192.168.1.40'"
+        ))
+        .unwrap();
+        let plug = config.plug("driveway_lights").unwrap();
+        assert_eq!(plug.addr(), "192.168.1.40:9999");
+        assert!(config.plug("porch").is_err());
+
+        let clash = format!("{NVR}\n[[kasa]]\nname = 'garage'\nhost = 'h'");
+        let err = format!("{:#}", Config::parse(&clash).unwrap_err());
+        assert!(err.contains("used twice"), "{err}");
     }
 
     #[test]

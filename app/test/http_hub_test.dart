@@ -207,4 +207,70 @@ void main() {
       ),
     );
   });
+
+  // Shaped like `hub/tests/api.rs`; not yet checked against a live hub.
+  test('lights are read; on is null until the plug has been read', () async {
+    late Uri asked;
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient((req) async {
+        asked = req.url;
+        return http.Response(
+          '[{"name":"driveway_lights","on":true,"online":true},'
+          '{"name":"porch","on":null,"online":false},{"oops":1}]',
+          200,
+        );
+      }),
+    );
+    expect(await hub.lights(), const [
+      Light(name: 'driveway_lights', on: true, online: true),
+      Light(name: 'porch', on: null, online: false),
+    ]);
+    expect(asked.path, '/api/lights');
+    expect(
+      const Light(name: 'driveway_lights', on: true, online: true).title,
+      'Driveway lights',
+    );
+  });
+
+  test('switching posts {"on":...} to that light', () async {
+    late http.Request sent;
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient((req) async {
+        sent = req;
+        return http.Response(
+          '{"name":"driveway_lights","on":false,"online":true}',
+          200,
+        );
+      }),
+    );
+    final light = await hub.switchLight('driveway_lights', on: false);
+    expect(light.on, isFalse);
+    expect(sent.method, 'POST');
+    expect(sent.url.path, '/api/lights/driveway_lights');
+    expect(jsonDecode(sent.body), {'on': false});
+  });
+
+  test('a switch that failed passes on the hub\'s message', () async {
+    final hub = HttpHub(
+      'h:8080',
+      client: MockClient(
+        (_) async => http.Response(
+          '{"error":"driveway_lights: the plug didn\'t answer within 5s"}',
+          502,
+        ),
+      ),
+    );
+    await expectLater(
+      hub.switchLight('driveway_lights', on: true),
+      throwsA(
+        isA<HubException>().having(
+          (e) => e.message,
+          'message',
+          "driveway_lights: the plug didn't answer within 5s",
+        ),
+      ),
+    );
+  });
 }

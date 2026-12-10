@@ -22,6 +22,13 @@ camera = "garage"        # shown on the door's screen in the app
 # port = 80
 # channel = 0
 
+# Kasa smart plugs (HS110 and similar single-outlet plugs), one per light.
+# Local protocol on TCP 9999; no login.
+[[kasa]]
+name = "driveway_lights"
+host = "192.168.1.40"     # give it a DHCP reservation
+# port = 9999
+
 # The app API (`cargo hub run`). These are the defaults.
 # [api]
 # listen = "0.0.0.0:8080"          # reachable on the LAN, for the phone

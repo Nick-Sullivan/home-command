@@ -5,4 +5,5 @@ pub mod config;
 pub mod dahua;
 pub mod discovery;
 pub mod events;
+pub mod kasa;
 pub mod meross;

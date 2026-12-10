@@ -9,6 +9,9 @@ So I figured, why not create a hub that interacts with the hardware directly? Th
 
 Device registration is done in `config/hub.toml`
 
+To run the hub on a Raspberry Pi instead of this laptop, see
+[deploy/README.md](deploy/README.md).
+
 ## Run
 
 All commands are run from the repo root. `cargo hub` is an alias for

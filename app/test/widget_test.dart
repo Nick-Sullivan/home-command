@@ -71,6 +71,32 @@ class _FakeHub implements Hub {
     );
     return door;
   }
+
+  /// The lights as the hub reports them.
+  List<Light> lightList = const [
+    Light(name: 'driveway_lights', on: false, online: true),
+  ];
+
+  /// Each switch asked for: (name, on).
+  final switches = <(String, bool)>[];
+
+  /// If set, switching fails with this (like the hub's 502).
+  String? switchError;
+
+  @override
+  Future<List<Light>> lights() async {
+    if (down) throw HubException("Can't reach the hub at $address.");
+    return lightList;
+  }
+
+  @override
+  Future<Light> switchLight(String name, {required bool on}) async {
+    switches.add((name, on));
+    if (switchError case final error?) throw HubException(error);
+    final light = Light(name: name, on: on, online: true);
+    lightList = [for (final l in lightList) l.name == name ? light : l];
+    return light;
+  }
 }
 
 /// Stands in for WebRTC: the test sets [state] directly.
@@ -232,10 +258,12 @@ void main() {
   group('home', () {
     const saved = {'hubAddress': '192.168.1.10:8080'};
 
-    testWidgets('has Cameras and Garage door, side by side', (tester) async {
+    testWidgets('has Cameras and Garage door side by side, then Lights', (
+      tester,
+    ) async {
       await _pumpApp(tester, saved: saved);
       expect(find.text('Home'), findsOneWidget);
-      for (final tile in ['cameras', 'garage-door']) {
+      for (final tile in ['cameras', 'garage-door', 'lights']) {
         expect(_homeTile(tile), findsOneWidget);
       }
       // Side by side, Cameras first.
@@ -249,6 +277,122 @@ void main() {
       );
       expect(inkIn('cameras').onTap, isNotNull);
       expect(inkIn('garage-door').onTap, isNotNull);
+      expect(inkIn('lights').onTap, isNotNull);
+      // Lights starts the next row, under Cameras.
+      expect(
+        tester.getCenter(_homeTile('lights')).dx,
+        tester.getCenter(_homeTile('cameras')).dx,
+      );
+      expect(
+        tester.getCenter(_homeTile('lights')).dy,
+        greaterThan(tester.getCenter(_homeTile('cameras')).dy),
+      );
+    });
+  });
+
+  group('lights', () {
+    const saved = {'hubAddress': '192.168.1.10:8080'};
+    Finder light(String name) => find.byKey(ValueKey(('light', name)));
+    SwitchListTile tile(WidgetTester tester, String name) =>
+        tester.widget<SwitchListTile>(light(name));
+
+    /// From Home into Lights, with the hub reporting [as].
+    Future<_FakeHub> openLights(WidgetTester tester, {List<Light>? as}) async {
+      await _pumpApp(tester, saved: saved);
+      final hub = _hubAt('192.168.1.10:8080');
+      if (as != null) hub.lightList = as;
+      await tester.tap(_homeTile('lights'));
+      await tester.pumpAndSettle();
+      return hub;
+    }
+
+    /// Leaves the screen so its poll timer stops.
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('each light is a switch named after it', (tester) async {
+      await openLights(tester);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('Lights')),
+        findsOneWidget,
+      );
+      expect(find.text('Driveway lights'), findsOneWidget);
+      expect(tile(tester, 'driveway_lights').value, isFalse);
+      expect(tile(tester, 'driveway_lights').onChanged, isNotNull);
+      expect(find.text('Not responding'), findsNothing);
+      await leave(tester);
+    });
+
+    testWidgets('switching one on asks the hub and shows it on', (
+      tester,
+    ) async {
+      final hub = await openLights(tester);
+      await tester.tap(light('driveway_lights'));
+      await tester.pumpAndSettle();
+      expect(hub.switches, [('driveway_lights', true)]);
+      expect(tile(tester, 'driveway_lights').value, isTrue);
+      await leave(tester);
+    });
+
+    testWidgets('a switch that fails says why and shows it as it was', (
+      tester,
+    ) async {
+      final hub = await openLights(tester);
+      hub.switchError = 'driveway_lights: could not reach the plug';
+      await tester.tap(light('driveway_lights'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: find.text('driveway_lights: could not reach the plug'),
+        ),
+        findsOneWidget,
+      );
+      expect(tile(tester, 'driveway_lights').value, isFalse);
+      await leave(tester);
+    });
+
+    testWidgets('a light changed elsewhere shows up without a tap', (
+      tester,
+    ) async {
+      final hub = await openLights(tester);
+      // The plug's own schedule switched it on.
+      hub.lightList = const [
+        Light(name: 'driveway_lights', on: true, online: true),
+      ];
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(tile(tester, 'driveway_lights').value, isTrue);
+      await leave(tester);
+    });
+
+    testWidgets('a plug the hub can\'t reach can\'t be switched', (
+      tester,
+    ) async {
+      await openLights(
+        tester,
+        as: const [Light(name: 'driveway_lights', on: null, online: false)],
+      );
+      expect(find.text('Not responding'), findsOneWidget);
+      expect(tile(tester, 'driveway_lights').onChanged, isNull);
+      await leave(tester);
+    });
+
+    testWidgets('a hub that is down says so, and Retry tries again', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved);
+      final hub = _hubAt('192.168.1.10:8080')..down = true;
+      await tester.tap(_homeTile('lights'));
+      await tester.pumpAndSettle();
+      expect(find.text("Can't reach the hub at 192.168.1.10:8080."), findsOne);
+      hub.down = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Driveway lights'), findsOneWidget);
+      await leave(tester);
     });
   });
 

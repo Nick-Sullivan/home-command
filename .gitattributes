@@ -3,3 +3,4 @@ hub/tests/fixtures/** -text
 # Run on the Pi: keep LF even with core.autocrlf.
 *.sh text eol=lf
 *.service text eol=lf
+*.timer text eol=lf

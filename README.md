@@ -7,7 +7,14 @@ So I figured, why not create a hub that interacts with the hardware directly? Th
 
 ## Setup
 
-Device registration is done in `config/hub.toml`
+Device registration is done in `config/hub.toml` (copy
+`config/hub.example.toml`): the one file describing a home, passwords
+included. go2rtc's camera list is generated from it:
+
+```sh
+cargo hub go2rtc-config --output config/go2rtc.streams.json
+tools/go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json
+```
 
 To run the hub on a Raspberry Pi instead of this laptop, see
 [deploy/README.md](deploy/README.md).
@@ -35,7 +42,12 @@ cargo hub run                         # watch all devices, log hub events, serve
 GET  /api/health                 {"ok": true}
 GET  /api/cameras                [{"name": "garage", "live": true}, ...]
 POST /api/cameras/{name}/webrtc  {"type":"offer","sdp":...} -> go2rtc's answer
+GET  /api/status                 version, uptime, devices, each camera's video, door, lights
 ```
+
+The garage door and lights endpoints are listed in `hub/src/api.rs`.
+`/api/status` feeds the Pi's status page (`http://hub.local/`, see
+[deploy/README.md](deploy/README.md)).
 
 The hub also advertises itself on the network over mDNS as
 `_homecommand._tcp` (the name from `[hub] name`, or the computer's name), on

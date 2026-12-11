@@ -1,0 +1,65 @@
+# Pushing a tag like v0.3.0 builds the hub for the Pi (arm64) and publishes it
+# as a GitHub release; the Pi installs it within about 5 minutes (see
+# deploy/README.md). A tag with a "-" (v0.3.0-rc1) becomes a prerelease,
+# which the Pi ignores.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+
+      - name: Check
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          # discovery.rs needs a real LAN adapter with multicast.
+          cargo test -- --skip a_browser_finds_the_hub_then_sees_it_go
+          (cd deploy/pi/status && python3 -m unittest -v)
+
+      - name: Build
+        env:
+          HUB_VERSION: ${{ github.ref_name }}   # shown on the status page
+        run: cargo build --release -p hub
+
+      - name: Package
+        run: |
+          pkg=dist/pkg
+          mkdir -p "$pkg/config" "$pkg/deploy/pi/status"
+          cp target/release/hub "$pkg/"
+          cp config/go2rtc.yaml config/go2rtc.pi.yaml "$pkg/config/"
+          cp deploy/pi/update.sh deploy/pi/GO2RTC_VERSION \
+            deploy/pi/*.service deploy/pi/*.timer "$pkg/deploy/pi/"
+          cp deploy/pi/status/server.py "$pkg/deploy/pi/status/"
+          echo "$GITHUB_REF_NAME" > "$pkg/VERSION"
+          tar -czf dist/homecommand-aarch64.tar.gz -C "$pkg" .
+          (cd dist && sha256sum homecommand-aarch64.tar.gz > homecommand-aarch64.tar.gz.sha256)
+          file "$pkg/hub"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" \
+            dist/homecommand-aarch64.tar.gz dist/homecommand-aarch64.tar.gz.sha256 \
+            --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"

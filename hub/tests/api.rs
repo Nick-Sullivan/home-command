@@ -422,3 +422,97 @@ async fn without_lights_the_list_is_empty() {
         .unwrap();
     assert!(lights.is_empty());
 }
+
+/// The hub API with status sources: the NVR was heard from, the door opener
+/// wasn't yet, garage lost video and alfresco has `video = false`.
+async fn hub_with_status(go2rtc: &str) -> String {
+    use hub::events::HubEvent;
+    use hub::status::DeviceBoard;
+    let board = DeviceBoard::default();
+    board.apply(
+        &HubEvent::DeviceOnline {
+            device: "nvr".into(),
+        },
+        100,
+    );
+    board.apply(
+        &HubEvent::CameraOffline {
+            camera: "garage".into(),
+            reason: "video loss".into(),
+        },
+        150,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let state = ApiState::new(
+        ["front", "garage", "alfresco"].map(String::from).to_vec(),
+        go2rtc,
+    )
+    .with_status(hub::api::StatusSource {
+        board,
+        devices: vec!["nvr".into(), "garage_door".into()],
+        no_video: vec!["alfresco".into()],
+        started: std::time::Instant::now(),
+    });
+    tokio::spawn(async move { serve(listener, state).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn status_reports_devices_and_each_cameras_video() {
+    use hub::api::{CameraStatusView, DeviceStatusView, StatusView};
+    let hub = hub_with_status(&fake_go2rtc().await).await;
+    let status: StatusView = reqwest::get(format!("{hub}/api/status"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status.version, "dev");
+    assert_eq!(
+        status.devices,
+        [
+            DeviceStatusView {
+                name: "nvr".into(),
+                online: Some(true),
+                since: Some(100),
+                reason: None,
+            },
+            DeviceStatusView {
+                name: "garage_door".into(),
+                online: None,
+                since: None,
+                reason: None,
+            },
+        ]
+    );
+    let video = |name: &str, video: &str| CameraStatusView {
+        name: name.into(),
+        video: video.into(),
+    };
+    assert_eq!(
+        status.cameras,
+        [
+            video("front", "live"),
+            video("garage", "video_loss"),
+            video("alfresco", "off"),
+        ]
+    );
+    assert_eq!(status.garage_door, None);
+    assert!(status.lights.is_empty());
+}
+
+#[tokio::test]
+async fn status_answers_quickly_with_go2rtc_down() {
+    let hub = hub_with_status(&nowhere().await).await;
+    let started = std::time::Instant::now();
+    let status: Value = reqwest::get(format!("{hub}/api/status"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(status["cameras"][0]["video"], "not_live");
+    assert_eq!(status["cameras"][2]["video"], "off");
+}

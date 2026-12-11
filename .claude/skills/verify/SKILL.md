@@ -15,10 +15,12 @@ tests are placeholders on `192.168.1.x`.
 
 ## Starting everything from a fresh session
 Nothing keeps running between sessions. From the repo root, in the Bash tool:
-1. The password: `export DAHUA_PASS="$(powershell.exe -NoProfile -Command "[Environment]::GetEnvironmentVariable('DAHUA_PASS','User')" | tr -d '\r')"`.
-   If it's empty, ask the user (it may only be in their gitignored
-   `notes.txt`; don't read that file unless they say to).
-2. go2rtc, in the background: `DAHUA_USER=hub NVR_HOST=<the nvr's host from hub.toml> tools/go2rtc.exe -c config/go2rtc.yaml`
+1. The passwords are `password`/`key` in `config/hub.toml`. If it uses
+   `password_env` instead and the variable isn't set, ask the user (don't
+   read `notes.txt` unless they say to).
+2. go2rtc, in the background: `cargo hub go2rtc-config --output config/go2rtc.streams.json && tools/go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json`.
+   The first command writes the camera list from hub.toml (gitignored; it
+   holds the passwords). Rerun it after changing cameras in hub.toml.
    (`tools/` holds go2rtc.exe and ffmpeg.exe and is gitignored; if they're
    missing, ask the user to download them, since Claude isn't allowed to
    download and run executables here).
@@ -37,7 +39,7 @@ Nothing keeps running between sessions. From the repo root, in the Bash tool:
   `config/hub.toml`.
 - Door station (VTO): not used yet.
 - **Garage door** (Meross MSG100): device name `garage_door` in
-  `config/hub.toml`, key in the `MEROSS_KEY` user env var. Never open or
+  `config/hub.toml`, key there too (`key`). Never open or
   close it (CLAUDE.md, "Garage door safety"); reading state is fine.
 - **Phone:** wireless debugging, screen 1080x2424. App package
   `com.homecommand.app`. Hub address on the phone: the laptop's Wi-Fi
@@ -65,13 +67,15 @@ Nothing keeps running between sessions. From the repo root, in the Bash tool:
 - go2rtc's local RTSP listener is on 18554: the Android emulator holds 8554.
 
 ## Credentials
-The hub user's password is a Windows *user* env var. The Claude Code shell may
-predate it, so load it per command. Never echo it, and never write it to a file:
+The passwords are in the gitignored `config/hub.toml` (`password`, `key`).
+Never echo them or copy them anywhere else. If hub.toml names an env var
+instead (`password_env`), it's a Windows *user* env var the Claude Code shell
+may predate, so load it per command:
 ```bash
 export DAHUA_PASS="$(powershell.exe -NoProfile -Command "[Environment]::GetEnvironmentVariable('DAHUA_PASS','User')" | tr -d '\r')"
 ```
-If that's empty, ask the user to set it (see the README). Dahua locks the
-account after ~5 bad logins, so on an auth error stop and ask; don't retry.
+Dahua locks the account after ~5 bad logins, so on an auth error stop and
+ask; don't retry.
 
 ## Steps and expected results
 1. `cargo hub dahua info nvr` prints the type, serial and firmware.
@@ -87,9 +91,9 @@ account after ~5 bad logins, so on an auth error stop and ask; don't retry.
    by camera; unplugging the NVR's network gives `device.offline` within
    ~60 s (two failed 30 s probes); unplugging one camera gives
    `camera.offline` (VideoLoss).
-7. go2rtc: `tools/go2rtc.exe -c config/go2rtc.yaml` with `DAHUA_USER`,
-   `DAHUA_PASS` and `NVR_HOST` set; `curl -s localhost:1984/api/streams` lists
-   the streams; the user checks playback in the browser.
+7. go2rtc, started as in step 2 above: `curl -s localhost:1984/api/streams`
+   lists one stream per camera without `video = false`; the user checks
+   playback in the browser.
 
 ## Recording fixtures
 `cargo hub dahua events nvr --record hub/tests/fixtures/dahua/event_stream.<model>.bin`
@@ -98,8 +102,8 @@ asserts the events it contains.
 
 ## The whole stack, for the app
 Start in this order, each in the background, from the repo root:
-1. go2rtc: `DAHUA_USER=hub DAHUA_PASS=... NVR_HOST=<nvr host> tools/go2rtc.exe -c config/go2rtc.yaml`
-2. The hub: `DAHUA_PASS=... cargo hub run`. Its API is on `0.0.0.0:8080`:
+1. go2rtc: `cargo hub go2rtc-config --output config/go2rtc.streams.json && tools/go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json`
+2. The hub: `cargo hub run`. Its API is on `0.0.0.0:8080`:
    `curl localhost:8080/api/cameras` lists the cameras with `live` flags.
 
 Windows Firewall asks the first time `hub.exe` (8080) and `go2rtc.exe`

@@ -1,0 +1,16 @@
+[Unit]
+Description=Home Command hub
+Wants=network-online.target
+After=network-online.target go2rtc.service
+
+[Service]
+# /opt/homecommand/current is the live release (update.sh switches it).
+ExecStart=/opt/homecommand/current/hub run
+WorkingDirectory=/opt/homecommand/current
+Environment=HUB_CONFIG=/etc/homecommand/hub.toml
+User=homecommand
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

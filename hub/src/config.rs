@@ -1,5 +1,6 @@
-//! Hub configuration: `config/hub.toml`, with device passwords from the
-//! environment so they never need to be in a file.
+//! Hub configuration: `config/hub.toml`, the one file that describes a home:
+//! its devices, their logins and their passwords. A password can instead come
+//! from an environment variable (`password_env`, `key_env`).
 //!
 //! A Dahua *device* is one IP address: an NVR (many cameras, one per
 //! channel) or a standalone camera (channel 1). Cameras are named channels
@@ -26,6 +27,17 @@ pub struct Config {
     pub api: ApiConfig,
     #[serde(default)]
     pub hub: HubConfig,
+    #[serde(default)]
+    pub deploy: DeployConfig,
+}
+
+/// Where a Pi gets its releases. The hub doesn't use it: the Pi's updater
+/// (`deploy/pi/update.sh`) reads it from this file.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DeployConfig {
+    /// The GitHub repo whose releases the Pi installs, as `owner/name`.
+    pub repo: Option<String>,
 }
 
 /// The hub itself.
@@ -62,7 +74,7 @@ impl Config {
         let mut names = Vec::new();
         for device in &self.dahua {
             let mut cams: Vec<_> = device.cameras.iter().collect();
-            cams.sort_by_key(|&(_, ch)| *ch);
+            cams.sort_by_key(|&(_, cam)| cam.channel);
             names.extend(cams.into_iter().map(|(name, _)| name.clone()));
         }
         names
@@ -79,15 +91,83 @@ pub struct DahuaDevice {
     #[serde(default = "default_http_port")]
     pub port: u16,
     pub user: String,
-    /// Prefer `password_env`; this is only for a local, gitignored hub.toml.
     pub password: Option<String>,
-    /// Environment variable holding the password.
+    /// Environment variable holding the password, if `password` is unset.
     #[serde(default = "default_password_env")]
     pub password_env: String,
-    /// Camera name → channel (1-based, as in RTSP `channel=`). Channels not
-    /// listed are still watched, named `<device>-ch<N>`.
+    /// RTSP port, for the camera streams go2rtc pulls.
+    #[serde(default = "default_rtsp_port")]
+    pub rtsp_port: u16,
+    /// Camera name → channel (1-based, as in RTSP `channel=`), or a table
+    /// with options. Channels not listed are still watched, named
+    /// `<device>-ch<N>`.
     #[serde(default)]
-    pub cameras: BTreeMap<String, u32>,
+    pub cameras: BTreeMap<String, Camera>,
+}
+
+/// One camera: a channel on a Dahua device. In hub.toml either a bare
+/// channel (`front = 1`) or a table
+/// (`garage = { channel = 3, restamp = true, preload = true }`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "CameraEntry")]
+pub struct Camera {
+    /// 1-based, as in RTSP `channel=`.
+    pub channel: u32,
+    /// go2rtc streams it, so it can be watched. Off for offline cameras: the
+    /// app then lists them as not live.
+    pub video: bool,
+    /// Restamp each frame with its arrival time (through ffmpeg, video
+    /// copied). For cameras that repeat RTP timestamps between keyframes,
+    /// which freezes WebRTC players.
+    pub restamp: bool,
+    /// Keep the stream running so watching it starts fast.
+    pub preload: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CameraEntry {
+    Channel(u32),
+    Options(CameraOptions),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CameraOptions {
+    channel: u32,
+    #[serde(default = "yes")]
+    video: bool,
+    #[serde(default)]
+    restamp: bool,
+    #[serde(default)]
+    preload: bool,
+}
+
+impl From<CameraEntry> for Camera {
+    fn from(entry: CameraEntry) -> Self {
+        match entry {
+            CameraEntry::Channel(channel) => Camera {
+                channel,
+                video: true,
+                restamp: false,
+                preload: false,
+            },
+            CameraEntry::Options(o) => Camera {
+                channel: o.channel,
+                video: o.video,
+                restamp: o.restamp,
+                preload: o.preload,
+            },
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_rtsp_port() -> u16 {
+    554
 }
 
 /// A Meross garage door opener (MSG100), over its local HTTP API.
@@ -99,9 +179,8 @@ pub struct MerossDoor {
     pub host: String,
     #[serde(default = "default_http_port")]
     pub port: u16,
-    /// Prefer `key_env`; this is only for a local, gitignored hub.toml.
     pub key: Option<String>,
-    /// Environment variable holding the device key.
+    /// Environment variable holding the device key, if `key` is unset.
     #[serde(default = "default_key_env")]
     pub key_env: String,
     /// The opener's channel; 0 on a single-door MSG100.
@@ -191,7 +270,8 @@ impl Config {
                 bail!("name {:?} is used twice", device.name);
             }
             let mut channels = HashSet::new();
-            for (camera, &channel) in &device.cameras {
+            for (camera, cam) in &device.cameras {
+                let channel = cam.channel;
                 if !names.insert(camera.as_str()) {
                     bail!("name {camera:?} is used twice");
                 }
@@ -257,10 +337,10 @@ impl Config {
                     channel: None,
                 });
             }
-            if let Some(&channel) = device.cameras.get(name) {
+            if let Some(cam) = device.cameras.get(name) {
                 return Ok(Target {
                     device,
-                    channel: Some(channel),
+                    channel: Some(cam.channel),
                 });
             }
         }
@@ -294,7 +374,7 @@ impl DahuaDevice {
     pub fn camera_name(&self, channel: u32) -> String {
         self.cameras
             .iter()
-            .find(|&(_, &ch)| ch == channel)
+            .find(|&(_, cam)| cam.channel == channel)
             .map(|(name, _)| name.clone())
             .unwrap_or_else(|| format!("{}-ch{channel}", self.name))
     }
@@ -333,12 +413,57 @@ mod tests {
     }
 
     #[test]
+    fn the_deploy_repo_is_optional() {
+        assert_eq!(Config::parse(NVR).unwrap().deploy.repo, None);
+        let config = Config::parse("[deploy]\nrepo = \"someone/home-command\"").unwrap();
+        assert_eq!(config.deploy.repo.as_deref(), Some("someone/home-command"));
+    }
+
+    #[test]
     fn api_defaults_and_camera_order() {
         let config = Config::parse(NVR).unwrap();
         assert_eq!(config.api.listen, "0.0.0.0:8080");
         assert_eq!(config.api.go2rtc, "http://127.0.0.1:1984");
         // Channel order, not alphabetical: garage is 1, driveway is 3.
         assert_eq!(config.camera_names(), ["garage", "driveway"]);
+    }
+
+    #[test]
+    fn a_camera_is_a_channel_or_a_table() {
+        let config = Config::parse(
+            "[[dahua]]\nname='nvr'\nhost='h'\nuser='u'\n\
+             cameras = { front = 1, garage = { channel = 3, restamp = true, preload = true }, \
+             shed = { channel = 6, video = false } }",
+        )
+        .unwrap();
+        let cams = &config.dahua[0].cameras;
+        let cam = |channel, video, restamp, preload| Camera {
+            channel,
+            video,
+            restamp,
+            preload,
+        };
+        assert_eq!(cams["front"], cam(1, true, false, false));
+        assert_eq!(cams["garage"], cam(3, true, true, true));
+        assert_eq!(cams["shed"], cam(6, false, false, false));
+        assert_eq!(config.dahua[0].rtsp_port, 554);
+        assert_eq!(config.camera_names(), ["front", "garage", "shed"]);
+        assert_eq!(config.target("garage").unwrap().channel, Some(3));
+    }
+
+    #[test]
+    fn bad_camera_entries_are_rejected() {
+        for bad in [
+            // The same channel twice, once in each form.
+            "cameras = { a = 2, b = { channel = 2 } }",
+            // An option that doesn't exist.
+            "cameras = { a = { channel = 1, hd = true } }",
+            // A table without a channel.
+            "cameras = { a = { video = false } }",
+        ] {
+            let text = format!("[[dahua]]\nname='nvr'\nhost='h'\nuser='u'\n{bad}");
+            assert!(Config::parse(&text).is_err(), "{bad}");
+        }
     }
 
     #[test]

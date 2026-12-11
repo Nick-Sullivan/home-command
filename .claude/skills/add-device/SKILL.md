@@ -62,7 +62,7 @@ user has asked for, and stop at each **checkpoint** to show them the result.
 |---|---|---|
 | NVR went "offline" every 15 s | The firmware ignores `heartbeat=` and the stream is silent | A `getCurrentTime` probe every 30 s |
 | Half the cameras missing | Channels with only `ErrorId=0` left gaps | Parse every index present |
-| Garage video frozen | The camera repeats its RTP timestamp until the next keyframe | go2rtc `ffmpeg:` source with `-use_wallclock_as_timestamps 1` |
+| Garage video frozen | The camera repeats its RTP timestamp until the next keyframe | `restamp = true` on the camera in hub.toml: go2rtc pulls it through ffmpeg with `-use_wallclock_as_timestamps 1` |
 | App crashed opening video | libwebrtc aborts without `ACCESS_NETWORK_STATE` | Add the permission to the manifest |
 | go2rtc "rtsp module disabled" | The Android emulator holds port 8554 | Use 18554 |
 | `cargo test` "Access is denied" | The running hub locks `hub.exe` | Stop it first |
@@ -124,5 +124,5 @@ and `192.168.1.x` for addresses. Real addresses live only in the gitignored
   door, so never resend automatically: poll until travel + margin, then
   report.
 - The key came once from the Meross cloud (sign in, `devList`, log out) and
-  lives in the `MEROSS_KEY` user env var.
+  lives in hub.toml as `key`.
 - Safety rules in CLAUDE.md ("Garage door safety") override everything here.

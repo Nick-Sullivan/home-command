@@ -18,6 +18,9 @@
 //! - `POST /api/lights/{name}` with `{"on": true|false}` → that light, once
 //!   the plug reads back switched. 404 for an unknown light, 502 if the plug
 //!   is unreachable or didn't switch.
+//! - `GET  /api/status`               → everything the Pi's status page
+//!   shows about the hub: version, uptime, each device's reachability, each
+//!   camera's video, the door and the lights. See [`StatusView`].
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,6 +43,7 @@ use crate::meross::MerossClient;
 use crate::meross::Position;
 use crate::meross::door::{self, OperateError, OperateOptions, Outcome};
 use crate::meross::watch::DoorStatus;
+use crate::status::{DeviceBoard, Reachability, VERSION};
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -55,6 +59,28 @@ struct Inner {
     garage_door: Option<GarageDoor>,
     /// In the order the app shows them.
     lights: Vec<Light>,
+    status: StatusSource,
+}
+
+/// What `/api/status` reports from, besides the door and lights.
+pub struct StatusSource {
+    pub board: DeviceBoard,
+    /// Every configured device name, so ones not heard from yet are listed.
+    pub devices: Vec<String>,
+    /// Cameras whose `video` is off in hub.toml (never streamed).
+    pub no_video: Vec<String>,
+    pub started: std::time::Instant,
+}
+
+impl Default for StatusSource {
+    fn default() -> Self {
+        Self {
+            board: DeviceBoard::default(),
+            devices: Vec::new(),
+            no_video: Vec::new(),
+            started: std::time::Instant::now(),
+        }
+    }
 }
 
 /// A light on a Kasa plug, as the API drives it.
@@ -93,8 +119,16 @@ impl ApiState {
                 http,
                 garage_door: None,
                 lights: Vec::new(),
+                status: StatusSource::default(),
             }),
         }
+    }
+
+    pub fn with_status(mut self, status: StatusSource) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("set up before the state is shared")
+            .status = status;
+        self
     }
 
     pub fn with_light(mut self, light: Light) -> Self {
@@ -124,6 +158,7 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/api/lights", get(lights))
         .route("/api/lights/{name}", post(switch_light))
+        .route("/api/status", get(status))
         .with_state(state)
 }
 
@@ -283,32 +318,129 @@ pub struct Camera {
     pub live: bool,
 }
 
-async fn cameras(State(state): State<ApiState>) -> Json<Vec<Camera>> {
-    let s = &state.inner;
-    // go2rtc's /api/streams is an object keyed by stream name. If go2rtc is
-    // down, every camera is listed as not live rather than failing the list.
-    let streams: serde_json::Map<String, serde_json::Value> = match s
+/// The names of go2rtc's streams, or `None` if go2rtc didn't answer within
+/// `timeout`.
+async fn go2rtc_streams(s: &Inner, timeout: Duration) -> Option<Vec<String>> {
+    // go2rtc's /api/streams is an object keyed by stream name.
+    let result = s
         .http
         .get(format!("{}/api/streams", s.go2rtc))
+        .timeout(timeout)
         .send()
         .await
-        .and_then(|r| r.error_for_status())
-    {
-        Ok(resp) => resp.json().await.unwrap_or_default(),
-        Err(e) => {
-            warn!(%e, "go2rtc unreachable; listing cameras as not live");
-            Default::default()
+        .and_then(|r| r.error_for_status());
+    match result {
+        Ok(resp) => {
+            let streams: serde_json::Map<String, serde_json::Value> =
+                resp.json().await.unwrap_or_default();
+            Some(streams.keys().cloned().collect())
         }
-    };
+        Err(e) => {
+            warn!(%e, "go2rtc unreachable");
+            None
+        }
+    }
+}
+
+async fn cameras(State(state): State<ApiState>) -> Json<Vec<Camera>> {
+    let s = &state.inner;
+    // If go2rtc is down, every camera is listed as not live rather than
+    // failing the list.
+    let streams = go2rtc_streams(s, Duration::from_secs(10))
+        .await
+        .unwrap_or_default();
     Json(
         s.cameras
             .iter()
             .map(|name| Camera {
                 name: name.clone(),
-                live: streams.contains_key(name),
+                live: streams.contains(name),
             })
             .collect(),
     )
+}
+
+/// `GET /api/status`: what the Pi's status page shows about the hub.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StatusView {
+    /// The release tag, or `dev`.
+    pub version: String,
+    pub uptime_secs: u64,
+    /// Every configured device; `online` is null until it's been heard from.
+    pub devices: Vec<DeviceStatusView>,
+    pub cameras: Vec<CameraStatusView>,
+    pub garage_door: Option<GarageDoorView>,
+    pub lights: Vec<LightView>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeviceStatusView {
+    pub name: String,
+    pub online: Option<bool>,
+    /// Unix seconds of the last change.
+    pub since: Option<u64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CameraStatusView {
+    pub name: String,
+    /// `live` (go2rtc streams it), `not_live` (go2rtc has no stream or is
+    /// down), `video_loss` (the NVR says it lost video) or `off`
+    /// (`video = false` in hub.toml).
+    pub video: String,
+}
+
+async fn status(State(state): State<ApiState>) -> Json<StatusView> {
+    let s = &state.inner;
+    // Short: the status page asks every few seconds and must stay fast.
+    let streams = go2rtc_streams(s, Duration::from_millis(500))
+        .await
+        .unwrap_or_default();
+    let devices = s
+        .status
+        .devices
+        .iter()
+        .map(|name| {
+            let r: Option<Reachability> = s.status.board.device(name);
+            DeviceStatusView {
+                name: name.clone(),
+                online: r.as_ref().map(|r| r.online),
+                since: r.as_ref().map(|r| r.since),
+                reason: r.and_then(|r| r.reason),
+            }
+        })
+        .collect();
+    let cameras = s
+        .cameras
+        .iter()
+        .map(|name| {
+            let video = if s.status.no_video.contains(name) {
+                "off"
+            } else if s.status.board.video_lost(name) {
+                "video_loss"
+            } else if streams.contains(name) {
+                "live"
+            } else {
+                "not_live"
+            };
+            CameraStatusView {
+                name: name.clone(),
+                video: video.into(),
+            }
+        })
+        .collect();
+    Json(StatusView {
+        version: VERSION.into(),
+        uptime_secs: s.status.started.elapsed().as_secs(),
+        devices,
+        cameras,
+        garage_door: s
+            .garage_door
+            .as_ref()
+            .map(|door| view(door, *door.status.borrow())),
+        lights: s.lights.iter().map(light_view).collect(),
+    })
 }
 
 #[derive(Debug, Deserialize)]

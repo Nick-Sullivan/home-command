@@ -10,5 +10,6 @@
 # Personal scratch notes (may hold passwords)
 /notes.txt
 
-# Device passwords for the Pi services.
-/deploy/hub.env
+# go2rtc camera list generated from hub.toml (holds camera passwords).
+/config/go2rtc.streams.json
+__pycache__/

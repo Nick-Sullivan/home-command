@@ -5,5 +5,7 @@ pub mod config;
 pub mod dahua;
 pub mod discovery;
 pub mod events;
+pub mod go2rtc;
 pub mod kasa;
 pub mod meross;
+pub mod status;

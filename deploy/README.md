@@ -1,56 +1,55 @@
 # Running the hub on a Raspberry Pi
 
-The hub and go2rtc run as two systemd services on a dedicated Pi (a Pi 4 or
-5 with 2 GB+; the Rust build needs the memory). The hub is built on the Pi
-itself, so the laptop needs nothing beyond Git Bash and `ssh`.
+## You need
+
+- A Raspberry Pi 3, 4 or 5, its power supply and an SD card.
+- `config/hub.toml` with your devices and their passwords (copy
+  `config/hub.example.toml`), and under `[deploy]` the GitHub repo
+  the Pi installs releases from.
 
 ## Set up the Pi
 
-Use Raspberry Pi Imager to write **Raspberry Pi OS Lite (64-bit)** to an SD
-card. In its customisation settings:
-- Set the hostname to `homehub`, so the Pi is `homehub.local` on the network.
-- Pick a username. The services run as that user from `~/home_command`.
-- Connect to the Wi-Fi (or use Ethernet) and enable SSH.
-
-Boot it and wait for `ping homehub.local` to answer (the first boot takes a
-few minutes). Give it a DHCP reservation on the router.
-
-## On the laptop
-
-From the repo root:
-
-1. Have a working `config/hub.toml` (the laptop's one works as is).
-2. Copy `deploy/hub.env.example` to `deploy/hub.env` and fill it in: the
-   camera login and NVR address for go2rtc, and any `password_env`/`key_env`
-   that hub.toml names. Both files are gitignored.
-3. Stop the hub and go2rtc on the laptop, so the app finds only the Pi.
-4. Copy everything over:
-   ```sh
-   deploy/push.sh <user>@homehub.local
+1. Open **Raspberry Pi Imager** and choose **Raspberry Pi OS Lite (64-bit)**.
+   When it offers customisation settings, choose **No**. Write the card.
+2. Take the card out and plug it back in. A drive called `bootfs` appears
+   (say `D:`). From the repo root in Windows Terminal, run:
+   ```powershell
+   .\deploy\pi\prepare-sd.ps1 D:
    ```
+   Pick your Wi-Fi from the list, then give its password and your country.
+3. Put the card in the Pi and power it on.
+4. Open **http://hub.local/** and watch it set itself up. This takes about
+   10 to 15 minutes.
 
-## On the Pi
+When the page says **All OK**, the app finds the Pi under the name **hub**.
+Stop the hub and go2rtc on your laptop, if they're running, so the app finds
+only the Pi.
 
-```sh
-ssh <user>@homehub.local bash home_command/deploy/bootstrap.sh
+To change the Wi-Fi or `hub.toml`, repeat these steps with the card.
+
+## Release a new version
+
+```powershell
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
-It installs ffmpeg and Rust, downloads go2rtc, builds the hub (the first
-build takes a while), and starts both services. It ends by checking
-`/api/health`. Rerunning it is safe.
+The Pi installs it within about 10 minutes. If the new version doesn't start,
+the Pi goes back to the old one.
 
-## Updating
+The first time you set up a Pi, push a tag like this, or the Pi has nothing
+to install.
 
-Run `deploy/push.sh` and `bootstrap.sh` again. Rebuilds are incremental.
+## If something's wrong
 
-## Checking it
+Open **http://hub.local/**. Anything wrong is listed at the top under
+**Needs attention**.
 
-- `curl http://homehub.local:8080/api/health` answers `{"ok":true}`.
-- The app's Hub screen lists `homehub`.
-- After `sudo reboot`, both services come back by themselves.
+For more detail, log in from the laptop that prepared the card:
 
-Logs:
-```sh
-sudo journalctl -u hub -u go2rtc -e
-systemctl status hub go2rtc
+```powershell
+ssh admin@hub.local
+sudo journalctl -u hub -e     # the hub's log
 ```
+
+If all else fails, set the card up again from step 1.

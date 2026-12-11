@@ -56,6 +56,12 @@ enum Command {
     },
     /// Run the hub: watch every configured device and log events.
     Run,
+    /// Write go2rtc's camera list (streams and preload) from hub.toml, for
+    /// go2rtc's `-c`. It contains the camera passwords.
+    Go2rtcConfig {
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -132,7 +138,24 @@ async fn main() -> Result<()> {
         Command::Meross { command } => run_meross(&config, command).await,
         Command::Kasa { command } => run_kasa(&config, command).await,
         Command::Run => run_hub(&config).await,
+        Command::Go2rtcConfig { output } => write_go2rtc_config(&config, &output),
     }
+}
+
+fn write_go2rtc_config(config: &Config, output: &std::path::Path) -> Result<()> {
+    let text = serde_json::to_string_pretty(&hub::go2rtc::streams(config)?)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600); // it holds the camera passwords
+    }
+    let mut file = options
+        .open(output)
+        .with_context(|| format!("writing {}", output.display()))?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    Ok(())
 }
 
 async fn run_kasa(config: &Config, command: KasaCommand) -> Result<()> {
@@ -390,6 +413,8 @@ async fn run_hub(config: &Config) -> Result<()> {
         bail!("no devices configured");
     }
     let bus = EventBus::new();
+    // Before any watcher starts, so no device's first event is missed.
+    let board = hub::status::DeviceBoard::spawn(&bus);
     let mut log = bus.subscribe();
     tokio::spawn(async move {
         loop {
@@ -421,7 +446,26 @@ async fn run_hub(config: &Config) -> Result<()> {
         .with_context(|| format!("serving the app API on {}", config.api.listen))?;
     info!(listen = %config.api.listen, go2rtc = %config.api.go2rtc, "app API");
     let port = listener.local_addr()?.port();
-    let mut state = ApiState::new(config.camera_names(), &config.api.go2rtc);
+    let mut state = ApiState::new(config.camera_names(), &config.api.go2rtc).with_status(
+        hub::api::StatusSource {
+            board,
+            devices: config
+                .dahua
+                .iter()
+                .map(|d| d.name.clone())
+                .chain(config.meross.iter().map(|d| d.name.clone()))
+                .chain(config.kasa.iter().map(|p| p.name.clone()))
+                .collect(),
+            no_video: config
+                .dahua
+                .iter()
+                .flat_map(|d| d.cameras.iter())
+                .filter(|(_, cam)| !cam.video)
+                .map(|(name, _)| name.clone())
+                .collect(),
+            started: std::time::Instant::now(),
+        },
+    );
     if let Some(door) = config.meross.first() {
         let client = std::sync::Arc::new(MerossClient::from_config(door)?);
         let status = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));

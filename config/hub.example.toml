@@ -1,23 +1,35 @@
-# Copy to config/hub.toml (gitignored) and fill in.
-# Passwords come from environment variables, not this file.
+# Copy to config/hub.toml (gitignored) and fill in. This one file describes a
+# home: its devices, their logins and passwords. deploy/pi/prepare-sd.ps1 puts
+# it on the Pi's SD card. Instead of `password`/`key`, a password can come
+# from an environment variable named by `password_env`/`key_env`.
 
 # One entry per Dahua device (IP address): an NVR, or a standalone camera.
 [[dahua]]
 name = "nvr"               # used on the command line and in device events
 host = "192.168.1.20"      # give it a DHCP reservation
 user = "hub"               # a dedicated non-admin user, not admin
-password_env = "DAHUA_PASS"
+password = ""
 # port = 80
-# Camera name -> channel (1-based). Unlisted channels are named nvr-ch<N>.
-# `cargo hub dahua channels nvr` shows the channels and their titles.
-cameras = { garage = 1 }
+# rtsp_port = 554
+
+# Camera name -> channel (1-based), or a table with options. Unlisted channels
+# are named nvr-ch<N>. `cargo hub dahua channels nvr` shows the channels and
+# their titles. go2rtc's camera list is generated from these.
+#   video = false   no stream: an offline camera, listed as not live
+#   restamp = true  for a camera whose video freezes in the app (it repeats
+#                   timestamps); ffmpeg restamps the frames
+#   preload = true  keep the stream running, so it starts fast
+[dahua.cameras]
+front = 1
+garage = { channel = 3, restamp = true, preload = true }
+shed = { channel = 6, video = false }
 
 # The Meross garage door opener (MSG100). One door for now.
-# The device key comes once from the Meross account; keep it in an env var.
+# The device key comes once from the Meross account.
 [[meross]]
 name = "garage_door"       # not "garage": that's a camera
 host = "192.168.1.30"     # give it a DHCP reservation
-key_env = "MEROSS_KEY"
+key = ""
 camera = "garage"        # shown on the door's screen in the app
 # port = 80
 # channel = 0
@@ -38,3 +50,8 @@ host = "192.168.1.40"     # give it a DHCP reservation
 # `_homecommand._tcp`). Defaults to the computer's name.
 # [hub]
 # name = "Home hub"
+
+# Where the Pi gets the hub: the GitHub repo (owner/name) whose releases it
+# installs. Needed on a Pi; the hub itself doesn't use it.
+[deploy]
+repo = "your-github-name/home-command"

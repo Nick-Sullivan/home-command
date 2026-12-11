@@ -1,0 +1,21 @@
+[Unit]
+Description=go2rtc camera restreaming
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# The camera list comes from hub.toml. It holds the camera passwords, so it's
+# written to /run (memory, never the SD card), readable only by this service.
+Environment=HUB_CONFIG=/etc/homecommand/hub.toml
+RuntimeDirectory=homecommand
+RuntimeDirectoryMode=0700
+ExecStartPre=/opt/homecommand/current/hub go2rtc-config --output /run/homecommand/go2rtc.streams.json
+# go2rtc.pi.yaml overrides the Windows-only bits of go2rtc.yaml.
+ExecStart=/opt/homecommand/go2rtc/go2rtc -c config/go2rtc.yaml -c config/go2rtc.pi.yaml -c /run/homecommand/go2rtc.streams.json
+WorkingDirectory=/opt/homecommand/current
+User=homecommand
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

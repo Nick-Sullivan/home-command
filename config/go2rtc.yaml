@@ -1,31 +1,9 @@
 # go2rtc restreams NVR RTSP as WebRTC/MSE/RTSP without re-encoding.
-# Run from the repo root:  tools/go2rtc.exe -c config/go2rtc.yaml
-# ${VAR} values come from the environment (DAHUA_USER, DAHUA_PASS, NVR_HOST).
+# These are go2rtc's own settings, the same for every home. The camera list
+# (streams, preload) is generated from hub.toml:
+#   cargo hub go2rtc-config --output config/go2rtc.streams.json
+#   tools/go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json
 # UI: http://localhost:1984
-#
-# channel=N is the NVR channel; keep in sync with `cameras` in hub.toml.
-# subtype=1 is the low-res substream (default here); `<name>_hd` is the main
-# stream. All are H.264 (checked with `cargo hub dahua codecs nvr`).
-# Alfresco (4) and Shed (6) are offline, so they're left out.
-
-streams:
-  front: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=1&subtype=1
-  gate: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=2&subtype=1
-  # The garage camera stamps only keyframes with a new RTP timestamp (every
-  # ~4.5 s; frames in between repeat it), so WebRTC players freeze. ffmpeg
-  # restamps each frame with its arrival time; video is copied, not re-encoded.
-  garage: ffmpeg:rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=3&subtype=1#input=rtsp/wallclock#video=copy
-  garage_hd: ffmpeg:rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=3&subtype=0#input=rtsp/wallclock#video=copy
-  backyard: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=5&subtype=1
-  laundry: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=7&subtype=1
-  water_feature: rtsp://${DAHUA_USER}:${DAHUA_PASS}@${NVR_HOST}:554/cam/realmonitor?channel=8&subtype=1
-
-# Keep the garage pipeline running so the Garage door screen's video starts
-# fast: cold, starting ffmpeg and its RTSP session took 8-9.5 s to the first
-# frame; warm it's 2.4-4.5 s (measured 2026-12-04). Costs one low-res stream
-# from the NVR and an idle copy-only ffmpeg.
-preload:
-  garage: video
 
 api:
   listen: "127.0.0.1:1984"   # localhost only until pairing/mTLS exists
@@ -37,7 +15,10 @@ rtsp:
 
 ffmpeg:
   bin: tools/ffmpeg.exe      # relative to the repo root, where go2rtc runs
-  # Like go2rtc's default RTSP input, plus arrival-time timestamps.
+  # Like go2rtc's default RTSP input, plus arrival-time timestamps. Cameras
+  # with `restamp = true` in hub.toml use it: some cameras (the garage one)
+  # stamp only keyframes with a new RTP timestamp, so WebRTC players freeze.
+  # ffmpeg restamps each frame with its arrival time; video is copied.
   rtsp/wallclock: "-use_wallclock_as_timestamps 1 -fflags nobuffer -flags low_delay -timeout 5000000 -rtsp_transport tcp -i {input}"
 
 webrtc:

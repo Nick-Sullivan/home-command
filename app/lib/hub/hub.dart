@@ -171,8 +171,12 @@ class HubException implements Exception {
 }
 
 abstract interface class Hub {
-  /// Whether the hub answers at all; never throws.
+  /// Whether the hub answers at all; never throws. Needs no pairing.
   Future<bool> isUp();
+
+  /// Pairs this phone with the hub, using the one-time [code] from its
+  /// pairing QR code. Afterwards the hub answers this phone.
+  Future<void> pair(String code);
 
   /// The cameras, in the order to show them.
   Future<List<Camera>> cameras();

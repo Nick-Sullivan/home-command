@@ -19,6 +19,7 @@ use hub::discovery;
 use hub::events::EventBus;
 use hub::kasa::{self, KasaClient};
 use hub::meross::{self, MerossClient, Position};
+use hub::pairing::{self, HubCa, Pairing};
 
 #[derive(Parser)]
 #[command(about = "home_command hub")]
@@ -31,6 +32,10 @@ struct Cli {
         env = "HUB_CONFIG"
     )]
     config: PathBuf,
+    /// Where the hub keeps what it makes itself: its CA and the paired
+    /// phones.
+    #[arg(long, global = true, default_value = "state", env = "HUB_STATE")]
+    state: PathBuf,
     #[command(subcommand)]
     command: Command,
 }
@@ -56,6 +61,19 @@ enum Command {
     },
     /// Run the hub: watch every configured device and log events.
     Run,
+    /// Let a phone pair: shows a QR code for the app to scan, then waits
+    /// for the phone. The code works once, for 10 minutes. The hub must be
+    /// running.
+    Pair {
+        /// What the hub calls the phone, e.g. `nick-pixel`. Pairing a name
+        /// again replaces that phone.
+        name: String,
+    },
+    /// List the paired phones.
+    Phones,
+    /// Take a phone off the paired list: the hub refuses it from its next
+    /// request.
+    Unpair { name: String },
     /// Write go2rtc's camera list (streams and preload) from hub.toml, for
     /// go2rtc's `-c`. It contains the camera passwords.
     Go2rtcConfig {
@@ -137,7 +155,10 @@ async fn main() -> Result<()> {
         Command::Dahua { command } => run_dahua(&config, command).await,
         Command::Meross { command } => run_meross(&config, command).await,
         Command::Kasa { command } => run_kasa(&config, command).await,
-        Command::Run => run_hub(&config).await,
+        Command::Run => run_hub(&config, &cli.state).await,
+        Command::Pair { name } => pair(&config, &cli.state, &name).await,
+        Command::Phones => list_phones(&cli.state),
+        Command::Unpair { name } => unpair(&cli.state, &name),
         Command::Go2rtcConfig { output } => write_go2rtc_config(&config, &output),
     }
 }
@@ -408,7 +429,7 @@ async fn stream_events(client: &DahuaClient, record: Option<PathBuf>) -> Result<
     Ok(())
 }
 
-async fn run_hub(config: &Config) -> Result<()> {
+async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
     if config.dahua.is_empty() && config.meross.is_empty() && config.kasa.is_empty() {
         bail!("no devices configured");
     }
@@ -441,11 +462,23 @@ async fn run_hub(config: &Config) -> Result<()> {
         ));
     }
 
+    let ca = HubCa::load_or_create(state_dir)?;
     let listener = tokio::net::TcpListener::bind(&config.api.listen)
         .await
-        .with_context(|| format!("serving the app API on {}", config.api.listen))?;
-    info!(listen = %config.api.listen, go2rtc = %config.api.go2rtc, "app API");
-    let port = listener.local_addr()?.port();
+        .with_context(|| format!("serving the local API on {}", config.api.listen))?;
+    let tls_listener = tokio::net::TcpListener::bind(&config.api.listen_tls)
+        .await
+        .with_context(|| format!("serving the app API on {}", config.api.listen_tls))?;
+    let port = tls_listener.local_addr()?.port();
+    info!(
+        local = %config.api.listen,
+        phones = %config.api.listen_tls,
+        go2rtc = %config.api.go2rtc,
+        ca = %ca.fingerprint(),
+        "app API"
+    );
+    let tls_listener = hub::tls::TlsListener::new(tls_listener, ca.server_config()?)?;
+    let pairing = std::sync::Arc::new(Pairing::new(state_dir.to_path_buf(), ca));
     let mut state = ApiState::new(config.camera_names(), &config.api.go2rtc).with_status(
         hub::api::StatusSource {
             board,
@@ -506,24 +539,22 @@ async fn run_hub(config: &Config) -> Result<()> {
             status,
         });
     }
-    let api = hub::api::serve(listener, state);
+    let local_api = hub::api::serve(listener, state.clone());
+    let phone_api = hub::api::serve_tls(tls_listener, state, pairing.clone());
 
     // So the app can find the hub; without it the address is typed in.
-    let name = config
-        .hub
-        .name
-        .clone()
-        .unwrap_or_else(discovery::default_name);
-    let advertiser = match discovery::Advertiser::start(&name, port) {
-        Ok(a) => Some(a),
-        Err(e) => {
-            warn!("not discoverable on the network: {e:#}");
-            None
-        }
-    };
+    let advertiser =
+        match discovery::Advertiser::start(&hub_name(config), &pairing.ca().fingerprint(), port) {
+            Ok(a) => Some(a),
+            Err(e) => {
+                warn!("not discoverable on the network: {e:#}");
+                None
+            }
+        };
 
     let result = tokio::select! {
-        result = api => result.context("app API stopped"),
+        result = local_api => result.context("local API stopped"),
+        result = phone_api => result.context("app API stopped"),
         result = tokio::signal::ctrl_c() => result.map_err(Into::into),
     };
     info!("shutting down");
@@ -531,4 +562,132 @@ async fn run_hub(config: &Config) -> Result<()> {
         a.stop();
     }
     result
+}
+
+fn hub_name(config: &Config) -> String {
+    config
+        .hub
+        .name
+        .clone()
+        .unwrap_or_else(discovery::default_name)
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+async fn pair(config: &Config, state_dir: &std::path::Path, name: &str) -> Result<()> {
+    pairing::check_phone_name(name)?;
+    // The running hub answers the phone, so it must be up.
+    let health = format!("http://{}/api/health", config.api.listen);
+    let up = reqwest::Client::new()
+        .get(&health)
+        .timeout(std::time::Duration::from_secs(3))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success());
+    if !up {
+        bail!("the hub isn't running (nothing at {health}): start it, then pair");
+    }
+    let ca = HubCa::load(state_dir)?;
+    let port = config
+        .api
+        .listen_tls
+        .parse::<std::net::SocketAddr>()
+        .with_context(|| format!("api.listen_tls {:?}", config.api.listen_tls))?
+        .port();
+    let addresses: Vec<String> = discovery::local_lan_addrs()
+        .unwrap_or_default()
+        .iter()
+        .map(|a| format!("{a}:{port}"))
+        .collect();
+
+    let started = unix_now();
+    let waiting = pairing::start_waiting(state_dir, name, pairing::CODE_LIFETIME)?;
+    let link = pairing::link(
+        &hub_name(config),
+        &ca.fingerprint(),
+        &waiting.code,
+        &addresses,
+    );
+    let qr = qrcode::QrCode::new(link.as_bytes()).context("making the QR code")?;
+    // Light modules on a dark terminal: drawn inverted, so scanners see dark
+    // on light.
+    use qrcode::render::unicode::Dense1x2;
+    let image = qr
+        .render::<Dense1x2>()
+        .dark_color(Dense1x2::Light)
+        .light_color(Dense1x2::Dark)
+        .quiet_zone(true)
+        .build();
+    println!("{image}");
+    println!(
+        "In Home Command, open Hub and scan this. It pairs one phone, as {name}, within 10 minutes."
+    );
+    println!("The link, for an emulator: {link}");
+    println!("Waiting for the phone (Ctrl+C to stop)...");
+
+    let paired = || -> Result<bool> {
+        Ok(pairing::phones(state_dir)?
+            .iter()
+            .any(|p| p.name == name && p.paired_at >= started))
+    };
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = tokio::signal::ctrl_c() => {
+                pairing::stop_waiting(state_dir)?;
+                bail!("stopped; the code no longer works");
+            }
+        }
+        if paired()? {
+            println!("Paired {name}.");
+            return Ok(());
+        }
+        match pairing::waiting(state_dir)? {
+            // The hub stops waiting once it pairs, so look again.
+            None if paired()? => {
+                println!("Paired {name}.");
+                return Ok(());
+            }
+            None => bail!("the hub stopped waiting after too many wrong codes; nothing was paired"),
+            Some(w) if w.code != waiting.code => {
+                bail!("another pairing started; this code no longer works")
+            }
+            Some(w) if unix_now() >= w.expires_at => {
+                pairing::stop_waiting(state_dir)?;
+                bail!("the code expired; nothing was paired");
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+fn list_phones(state_dir: &std::path::Path) -> Result<()> {
+    let phones = pairing::phones(state_dir)?;
+    if phones.is_empty() {
+        println!("No phones are paired.");
+    }
+    let now = unix_now();
+    for phone in phones {
+        let days = now.saturating_sub(phone.paired_at) / 86_400;
+        println!("{:<24} paired {days} days ago", phone.name);
+    }
+    Ok(())
+}
+
+fn unpair(state_dir: &std::path::Path, name: &str) -> Result<()> {
+    if !pairing::remove_phone(state_dir, name)? {
+        let known: Vec<_> = pairing::phones(state_dir)?
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        bail!("no phone named {name:?}; paired: {known:?}");
+    }
+    println!("Unpaired {name}: the hub refuses it from its next request.");
+    Ok(())
 }

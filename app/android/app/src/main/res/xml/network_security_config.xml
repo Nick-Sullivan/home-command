@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The hub is plain HTTP on the home network until pairing/mTLS exists.
-     Android can't scope cleartext to private IP ranges, so it's allowed
-     generally; the app only ever talks to the hub address it's given. -->
+<!-- The hub is HTTPS, checked against the CA pinned when pairing (HubTls.kt),
+     so nothing goes in cleartext. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
 </network-security-config>

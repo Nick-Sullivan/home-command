@@ -49,12 +49,16 @@ pub struct HubConfig {
     pub name: Option<String>,
 }
 
-/// The hub's HTTP API for the app, and where it finds go2rtc.
+/// The hub's API for the app, and where it finds go2rtc.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ApiConfig {
-    /// Address to serve on; `0.0.0.0` makes it reachable on the LAN.
+    /// Plain HTTP with no certificates, for the Pi's status page and
+    /// updater. Must be on localhost.
     pub listen: String,
+    /// HTTPS for paired phones (each shows its certificate); `0.0.0.0`
+    /// makes it reachable on the LAN.
+    pub listen_tls: String,
     /// go2rtc's API, kept on localhost.
     pub go2rtc: String,
 }
@@ -62,7 +66,8 @@ pub struct ApiConfig {
 impl Default for ApiConfig {
     fn default() -> Self {
         Self {
-            listen: "0.0.0.0:8080".into(),
+            listen: "127.0.0.1:8080".into(),
+            listen_tls: "0.0.0.0:8443".into(),
             go2rtc: "http://127.0.0.1:1984".into(),
         }
     }
@@ -312,6 +317,20 @@ impl Config {
                 bail!("{name}: no camera named {camera:?}; cameras: {cameras:?}");
             }
         }
+        // It asks for no certificate, so anything that can reach it can
+        // open the garage door.
+        let local = config
+            .api
+            .listen
+            .parse::<std::net::SocketAddr>()
+            .with_context(|| format!("api.listen {:?}: expected ip:port", config.api.listen))?;
+        if !local.ip().is_loopback() {
+            bail!(
+                "api.listen {:?} must be on localhost (127.0.0.1): it asks for no certificate. \
+                 Phones use api.listen_tls.",
+                config.api.listen
+            );
+        }
         Ok(config)
     }
 
@@ -427,10 +446,20 @@ mod tests {
     #[test]
     fn api_defaults_and_camera_order() {
         let config = Config::parse(NVR).unwrap();
-        assert_eq!(config.api.listen, "0.0.0.0:8080");
+        assert_eq!(config.api.listen, "127.0.0.1:8080");
+        assert_eq!(config.api.listen_tls, "0.0.0.0:8443");
         assert_eq!(config.api.go2rtc, "http://127.0.0.1:1984");
         // Channel order, not alphabetical: garage is 1, driveway is 3.
         assert_eq!(config.camera_names(), ["garage", "driveway"]);
+    }
+
+    #[test]
+    fn plain_http_is_refused_off_localhost() {
+        let err = Config::parse("[api]\nlisten = \"0.0.0.0:8080\"")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("localhost"), "{err}");
+        Config::parse("[api]\nlisten = \"[::1]:8080\"").unwrap();
     }
 
     #[test]

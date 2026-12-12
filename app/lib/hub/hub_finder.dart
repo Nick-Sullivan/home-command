@@ -7,7 +7,7 @@ import 'hub.dart';
 
 /// A hub advertising itself on the network (see `hub/src/discovery.rs`).
 class FoundHub {
-  const FoundHub({required this.name, required this.addresses});
+  const FoundHub({required this.name, required this.addresses, this.ca});
 
   /// What the hub calls itself, e.g. the laptop's name.
   final String name;
@@ -15,14 +15,19 @@ class FoundHub {
   /// Where it might be reached, as `host:port`; not yet checked.
   final List<String> addresses;
 
+  /// Fingerprint of its CA, so the paired hub can be told apart; null from
+  /// hubs older than pairing.
+  final String? ca;
+
   @override
   bool operator ==(Object other) =>
       other is FoundHub &&
       other.name == name &&
+      other.ca == ca &&
       listEquals(other.addresses, addresses);
 
   @override
-  int get hashCode => Object.hash(name, Object.hashAll(addresses));
+  int get hashCode => Object.hash(name, ca, Object.hashAll(addresses));
 }
 
 /// Watches the network for hubs. Abstract so tests can stand in for mDNS.
@@ -35,10 +40,10 @@ abstract interface class HubFinder {
 /// The first of [hub]'s addresses that answers, or null if none does.
 /// Advertised addresses can include ones the phone can't reach.
 Future<String?> reachableAddress(
-  FoundHub hub,
+  List<String> addresses,
   Hub Function(String address) hubAt,
 ) async {
-  for (final address in hub.addresses) {
+  for (final address in addresses) {
     if (await hubAt(address).isUp()) return address;
   }
   return null;
@@ -71,6 +76,7 @@ class BonsoirHubFinder implements HubFinder {
             found[service.name] = FoundHub(
               name: service.attributes['name'] ?? service.name,
               addresses: ['${_hostForUrl(host)}:${service.port}'],
+              ca: service.attributes['ca'],
             );
             emit();
           case BonsoirDiscoveryServiceLostEvent(:final service):

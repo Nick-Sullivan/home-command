@@ -43,7 +43,7 @@ Nothing keeps running between sessions. From the repo root, in the Bash tool:
   close it (CLAUDE.md, "Garage door safety"); reading state is fine.
 - **Phone:** wireless debugging, screen 1080x2424. App package
   `com.homecommand.app`. Hub address on the phone: the laptop's Wi-Fi
-  address, port 8080.
+  address, port 8443. It must be paired first (see "Pairing" below).
 - **Laptop:** on Wi-Fi. It also has Tailscale and WSL adapters, which a phone
   can't reach.
 
@@ -103,10 +103,11 @@ asserts the events it contains.
 ## The whole stack, for the app
 Start in this order, each in the background, from the repo root:
 1. go2rtc: `cargo hub go2rtc-config --output config/go2rtc.streams.json && tools/go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json`
-2. The hub: `cargo hub run`. Its API is on `0.0.0.0:8080`:
-   `curl localhost:8080/api/cameras` lists the cameras with `live` flags.
+2. The hub: `cargo hub run`. Phones use HTTPS on `0.0.0.0:8443` (paired
+   phones only); plain HTTP is on localhost: `curl localhost:8080/api/cameras`
+   lists the cameras with `live` flags.
 
-Windows Firewall asks the first time `hub.exe` (8080) and `go2rtc.exe`
+Windows Firewall asks the first time `hub.exe` (8443) and `go2rtc.exe`
 (8555, WebRTC media) listen; the user must allow them on private networks
 for a phone to connect. The emulator reaches the laptop as `10.0.2.2`
 regardless.
@@ -124,8 +125,8 @@ Same recipe as `../command_tower`'s verify skill:
   `adb shell am start -n com.homecommand.app/.MainActivity`.
 - Use the Bash tool with `export MSYS_NO_PATHCONV=1`. Screenshot with
   `adb exec-out screencap -p > shot.png` and Read it. Pixel 3a is 1080x2220.
-- Hub address on the emulator: `10.0.2.2:8080`. On a phone on the Wi-Fi:
-  the laptop's address, port 8080.
+- Hub address on the emulator: `10.0.2.2:8443`. On a phone on the Wi-Fi:
+  the laptop's address, port 8443. Both must be paired first.
 - Expected: the camera list (Alfresco, Shed greyed out); opening one shows
   video within ~3 s (logcat: ICE `checking => connected`, then
   `c2.goldfish.h264.decoder`). Back closes the stream: go2rtc's
@@ -142,7 +143,25 @@ Same recipe as `../command_tower`'s verify skill:
 - On the phone, the Hub screen (first launch, or ⚙ on Home) lists the hub by
   the laptop's name and address; tapping it connects.
 - The emulator's virtual network doesn't pass mDNS through, so nothing is
-  found there; type `10.0.2.2:8080` instead.
+  found there; pairing uses the addresses in the code, and `10.0.2.2:8443`
+  can be typed once paired.
 - Before tapping on the phone, check `adb shell dumpsys window | grep
   mCurrentFocus` shows `com.homecommand.app`, and that it isn't asleep
   (`dumpsys power | grep mWakefulness`). Never send taps to another app.
+
+## Pairing
+- The hub must be running. `cargo hub pair <name>` prints a QR code and the
+  same link as text, then waits until a phone pairs (10 minutes, one use).
+- **Phone:** the user scans the QR on the laptop screen (Hub → Scan pairing
+  code). Claude can't point the phone's camera.
+- **Emulator** (no camera): debug builds pair from the link the app is
+  started with. Add the emulator's address for the laptop to the link, and
+  quote it for adb's remote shell:
+  `adb -s emulator-5554 shell "am start -S -n com.homecommand.app/.MainActivity -d '<link>&addr=10.0.2.2%3A8443'"`.
+  `pm clear com.homecommand.app` first to start unpaired.
+- `cargo hub phones` lists them, `cargo hub unpair <name>` revokes one: the
+  app then shows "This phone isn't paired with the hub." on its next request
+  (checked on the emulator 2026-12-12).
+- `curl -k https://localhost:8443/api/lights` without a certificate → 401;
+  `/api/health` answers anyone.
+- On the Pi: `.\deploy\pi\pair.ps1 <name>` (`-List`, `-Unpair <name>`).

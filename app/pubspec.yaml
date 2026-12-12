@@ -12,6 +12,9 @@ dependencies:
     sdk: flutter
   flutter_webrtc: ^1.7.0
   http: ^1.6.0
+  # Pinned: 7.2+ uses CameraX 1.6, which needs Android Gradle plugin 8.9.1,
+  # and the app stays on 8.7.3 like command_tower.
+  mobile_scanner: 7.1.4
   shared_preferences: ^2.5.3
 
 dev_dependencies:

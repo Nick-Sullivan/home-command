@@ -36,10 +36,23 @@ cargo hub run                         # watch all devices, log hub events, serve
 
 ### App API
 
-`cargo hub run` also serves the app on `0.0.0.0:8080` (`[api]` in hub.toml):
+`cargo hub run` also serves the app, over HTTPS on `0.0.0.0:8443`
+(`[api]` in hub.toml). Only paired phones get in: each shows the client
+certificate the hub signed when it paired. Plain HTTP is on
+`127.0.0.1:8080` only, for the Pi's status page and updater.
+
+```sh
+cargo hub pair nick-pixel             # shows a QR code to scan in the app (hub must be running)
+cargo hub phones                      # the paired phones
+cargo hub unpair nick-pixel           # the hub refuses that phone from its next request
+```
+
+The hub keeps its CA and the paired phones in `state/` (gitignored; on
+the Pi, `/var/lib/homecommand`). Pairing is in `hub/src/pairing.rs`.
 
 ```
-GET  /api/health                 {"ok": true}
+POST /api/pair                   one-time code + the phone's key -> its certificate
+GET  /api/health                 {"ok": true} (no certificate needed)
 GET  /api/cameras                [{"name": "garage", "live": true}, ...]
 POST /api/cameras/{name}/webrtc  {"type":"offer","sdp":...} -> go2rtc's answer
 GET  /api/status                 version, uptime, devices, each camera's video, door, lights

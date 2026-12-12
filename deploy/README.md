@@ -21,9 +21,30 @@
 4. Open **http://hub.local/** and watch it set itself up. This takes about
    10 to 15 minutes.
 
-When the page says **All OK**, the app finds the Pi under the name **hub**.
-Stop the hub and go2rtc on your laptop, if they're running, so the app finds
-only the Pi.
+When the page says **All OK**, pair your phone (below). Stop the hub and
+go2rtc on your laptop, if they're running, so the app finds only the Pi.
+
+## Pair a phone
+
+The hub answers only phones it has paired with. From the repo root:
+
+```powershell
+.\deploy\pi\pair.ps1 nick-pixel
+```
+
+It shows a QR code. In Home Command, open **Hub** and tap **Scan pairing
+code**. The code works once, within 10 minutes; the script says when the
+phone has paired. Pairing the same name again replaces that phone.
+
+```powershell
+.\deploy\pi\pair.ps1 -List              # the paired phones
+.\deploy\pi\pair.ps1 -Unpair nick-pixel # e.g. a lost phone: refused from now on
+```
+
+Only the computer that prepared the card can pair phones (it uses the SSH
+key). The hub's CA and the paired phones live on the Pi in
+`/var/lib/homecommand`; setting the card up again makes a new CA, so every
+phone pairs again.
 
 ## Change hub.toml
 

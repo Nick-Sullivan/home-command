@@ -8,6 +8,11 @@ After=network-online.target go2rtc.service
 ExecStart=/opt/homecommand/current/hub run
 WorkingDirectory=/opt/homecommand/current
 Environment=HUB_CONFIG=/etc/homecommand/hub.toml
+# What the hub makes itself: its CA and the paired phones (see pair.ps1).
+# Kept across releases; never in one.
+StateDirectory=homecommand
+StateDirectoryMode=0700
+Environment=HUB_STATE=/var/lib/homecommand
 User=homecommand
 Restart=always
 RestartSec=10

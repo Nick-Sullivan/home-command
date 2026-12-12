@@ -13,3 +13,6 @@
 # go2rtc camera list generated from hub.toml (holds camera passwords).
 /config/go2rtc.streams.json
 __pycache__/
+
+# What the hub makes itself when run here: its CA key and the paired phones.
+/state/

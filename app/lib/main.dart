@@ -1,22 +1,30 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'home/home_screen.dart';
 import 'hub/http_hub.dart';
-import 'hub/hub.dart';
 import 'hub/hub_finder.dart';
+import 'hub/hub_tls.dart';
 import 'settings/app_settings.dart';
 import 'settings/hub_address.dart';
+import 'settings/pairing_scanner.dart';
 import 'video/stream_player.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await AppSettings.open();
+  // The emulator has no camera to scan with, so debug builds also pair
+  // from a link: adb shell am start -S -n com.homecommand.app/.MainActivity
+  // -d '<the link hub pair prints>'.
+  final startLink = kDebugMode ? await takeStartLink() : null;
   runApp(
     MyApp(
       settings: settings,
-      hubAt: HttpHub.new,
+      hubAt: (address, pin) => HttpHub(address, pin: pin),
       playerFor: WebRtcStreamPlayer.new,
       finder: BonsoirHubFinder(),
+      scan: scanPairingCode,
+      startLink: startLink,
     ),
   );
 }
@@ -28,16 +36,24 @@ class MyApp extends StatelessWidget {
     required this.hubAt,
     required this.playerFor,
     required this.finder,
+    required this.scan,
+    this.startLink,
   });
 
   final AppSettings settings;
 
   /// The hub at an address; swapped for a fake in tests.
-  final Hub Function(String address) hubAt;
+  final HubAt hubAt;
   final StreamPlayerFactory playerFor;
 
   /// Finds hubs on the network; swapped for a fake in tests.
   final HubFinder finder;
+
+  /// Scans a pairing code with the camera; swapped for a fake in tests.
+  final Future<String?> Function(BuildContext context) scan;
+
+  /// A pairing link the app was started with (debug builds).
+  final String? startLink;
 
   /// "Dusk", the launcher icon's colours: charcoal surfaces, an off-white
   /// like the dish, and terracotta like its signal.
@@ -69,17 +85,21 @@ class MyApp extends StatelessWidget {
         listenable: settings,
         builder: (context, _) {
           final address = settings.hubAddress;
-          if (address == null) {
+          final pin = settings.hubPin;
+          // A hub saved before pairing existed must pair too.
+          if (address == null || pin == null) {
             return HubAddressScreen(
               settings: settings,
               hubAt: hubAt,
               finder: finder,
+              scan: scan,
+              startLink: startLink,
             );
           }
           return HomeScreen(
-            // A new hub whenever the address changes.
-            key: ValueKey(address),
-            hub: hubAt(address),
+            // A new hub whenever the address or the hub changes.
+            key: ValueKey((address, pin)),
+            hub: hubAt(address, pin),
             playerFor: playerFor,
             onOpenHubSettings: () => _openHubSettings(context),
           );
@@ -96,6 +116,7 @@ class MyApp extends StatelessWidget {
           settings: settings,
           hubAt: hubAt,
           finder: finder,
+          scan: scan,
           onConnected: navigator.pop,
         ),
       ),

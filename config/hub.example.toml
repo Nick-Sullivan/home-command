@@ -44,7 +44,8 @@ host = "192.168.1.40"     # give it a DHCP reservation
 
 # The app API (`cargo hub run`). These are the defaults.
 # [api]
-# listen = "0.0.0.0:8080"          # reachable on the LAN, for the phone
+# listen = "127.0.0.1:8080"        # no certificates: localhost only
+# listen_tls = "0.0.0.0:8443"      # for paired phones, on the LAN
 # go2rtc = "http://127.0.0.1:1984" # go2rtc's own API, kept on localhost
 
 # What the app shows when it finds this hub on the network (mDNS,

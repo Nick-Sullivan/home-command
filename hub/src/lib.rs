@@ -8,4 +8,6 @@ pub mod events;
 pub mod go2rtc;
 pub mod kasa;
 pub mod meross;
+pub mod pairing;
 pub mod status;
+pub mod tls;

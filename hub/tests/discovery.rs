@@ -11,7 +11,7 @@ use mdns_sd::{ServiceDaemon, ServiceEvent};
 fn a_browser_finds_the_hub_then_sees_it_go() {
     // Unique, so a hub running for real doesn't confuse the test.
     let name = format!("test-hub-{}", std::process::id());
-    let advertiser = Advertiser::start(&name, 18080).expect("advertising");
+    let advertiser = Advertiser::start(&name, "ca-fingerprint", 18080).expect("advertising");
 
     let browser = ServiceDaemon::new().unwrap();
     let events = browser.browse(SERVICE_TYPE).unwrap();
@@ -27,7 +27,8 @@ fn a_browser_finds_the_hub_then_sees_it_go() {
         }
     };
     assert_eq!(found.get_port(), 18080);
-    assert_eq!(found.get_property_val_str("api"), Some("1"));
+    assert_eq!(found.get_property_val_str("api"), Some("2"));
+    assert_eq!(found.get_property_val_str("ca"), Some("ca-fingerprint"));
     assert_eq!(found.get_property_val_str("name"), Some(name.as_str()));
     let addrs = found.get_addresses_v4();
     assert!(!addrs.is_empty());

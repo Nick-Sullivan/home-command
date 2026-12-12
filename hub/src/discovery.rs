@@ -14,8 +14,9 @@ use tracing::{info, warn};
 
 pub const SERVICE_TYPE: &str = "_homecommand._tcp.local.";
 
-/// Version of the app API this hub serves, so the app can tell.
-pub const API_VERSION: &str = "1";
+/// Version of the app API this hub serves, so the app can tell. 2: HTTPS
+/// with client certificates, and the `ca` record.
+pub const API_VERSION: &str = "2";
 
 /// Adapter names that are virtual networks a phone can't reach.
 const VIRTUAL_ADAPTERS: &[&str] = &[
@@ -50,12 +51,14 @@ pub fn lan_addrs(interfaces: &[(String, IpAddr)]) -> Vec<Ipv4Addr> {
     addrs
 }
 
-/// What the hub advertises. `name` is what the app shows.
-pub fn service_info(name: &str, addrs: &[Ipv4Addr], port: u16) -> Result<ServiceInfo> {
+/// What the hub advertises. `name` is what the app shows; `ca` is the
+/// fingerprint of the hub's CA, so a paired phone can tell its own hub.
+pub fn service_info(name: &str, ca: &str, addrs: &[Ipv4Addr], port: u16) -> Result<ServiceInfo> {
     let host = format!("{}.local.", dns_label(name));
     let properties = HashMap::from([
         ("api".to_string(), API_VERSION.to_string()),
         ("name".to_string(), name.to_string()),
+        ("ca".to_string(), ca.to_string()),
     ]);
     let ips: Vec<IpAddr> = addrs.iter().map(|a| IpAddr::V4(*a)).collect();
     ServiceInfo::new(SERVICE_TYPE, name, &host, ips.as_slice(), port, properties)
@@ -108,19 +111,26 @@ pub struct Advertiser {
     fullname: String,
 }
 
+/// This computer's addresses a phone on the Wi-Fi could reach.
+pub fn local_lan_addrs() -> Result<Vec<Ipv4Addr>> {
+    let interfaces: Vec<(String, IpAddr)> = if_addrs::get_if_addrs()
+        .context("listing network adapters")?
+        .into_iter()
+        .filter(|i| !i.is_loopback() && i.is_oper_up())
+        .map(|i| (i.name.clone(), i.ip()))
+        .collect();
+    let addrs = lan_addrs(&interfaces);
+    if addrs.is_empty() {
+        bail!("no LAN address (adapters: {interfaces:?})");
+    }
+    Ok(addrs)
+}
+
 impl Advertiser {
-    /// Advertises `name` on `port` on every LAN adapter.
-    pub fn start(name: &str, port: u16) -> Result<Self> {
-        let interfaces: Vec<(String, IpAddr)> = if_addrs::get_if_addrs()
-            .context("listing network adapters")?
-            .into_iter()
-            .filter(|i| !i.is_loopback() && i.is_oper_up())
-            .map(|i| (i.name.clone(), i.ip()))
-            .collect();
-        let addrs = lan_addrs(&interfaces);
-        if addrs.is_empty() {
-            bail!("no LAN address to advertise on (adapters: {interfaces:?})");
-        }
+    /// Advertises `name` on `port` on every LAN adapter, with the hub CA's
+    /// fingerprint `ca`.
+    pub fn start(name: &str, ca: &str, port: u16) -> Result<Self> {
+        let addrs = local_lan_addrs().context("nothing to advertise on")?;
 
         let daemon = ServiceDaemon::new().context("starting mDNS")?;
         // Only answer on the LAN adapters, so the phone never hears about
@@ -132,7 +142,7 @@ impl Advertiser {
                 .map(|a| IfKind::Addr(IpAddr::V4(*a)))
                 .collect::<Vec<_>>(),
         )?;
-        let service = service_info(name, &addrs, port)?;
+        let service = service_info(name, ca, &addrs, port)?;
         let fullname = service.get_fullname().to_string();
         daemon.register(service).context("advertising over mDNS")?;
         info!(%name, ?addrs, port, service = SERVICE_TYPE, "advertising");
@@ -179,13 +189,14 @@ mod tests {
     #[test]
     fn the_record_carries_type_port_and_txt() {
         let addrs = ["192.168.1.10".parse().unwrap()];
-        let info = service_info("LAPTOP", &addrs, 8080).unwrap();
+        let info = service_info("LAPTOP", "ca-fingerprint", &addrs, 8443).unwrap();
         assert_eq!(info.get_type(), SERVICE_TYPE);
         assert_eq!(info.get_fullname(), "LAPTOP._homecommand._tcp.local.");
         assert_eq!(info.get_hostname(), "laptop.local.");
-        assert_eq!(info.get_port(), 8080);
-        assert_eq!(info.get_property_val_str("api"), Some("1"));
+        assert_eq!(info.get_port(), 8443);
+        assert_eq!(info.get_property_val_str("api"), Some("2"));
         assert_eq!(info.get_property_val_str("name"), Some("LAPTOP"));
+        assert_eq!(info.get_property_val_str("ca"), Some("ca-fingerprint"));
     }
 
     #[test]

@@ -1,6 +1,15 @@
-//! The hub's HTTP API for the app, on the LAN. The app talks only to this;
-//! go2rtc stays on localhost behind it.
+//! The hub's API for the app. The app talks only to this; go2rtc stays on
+//! localhost behind it.
 //!
+//! Phones use HTTPS (`api.listen_tls`, see [`phone_router`]) and show the
+//! client certificate they got when they paired; without one, only
+//! `/api/health` and `/api/pair` answer (401, or 403 for a certificate
+//! that's been unpaired). Plain HTTP (`api.listen`) is on localhost only,
+//! for the Pi's status page and updater, and has no `/api/pair`.
+//!
+//! - `POST /api/pair` with `{"code": ..., "public_key": ..., "signature": ...}`
+//!   (see [`crate::pairing`]) → `{"name": ..., "certificate": ..., "ca": ...}`.
+//!   403 for a wrong or expired code, 400 for an unusable key.
 //! - `GET  /api/health`               → `{"ok": true}`
 //! - `GET  /api/cameras`              → `[{"name": "garage", "live": true}, ...]`
 //! - `POST /api/cameras/{name}/webrtc` with `{"type":"offer","sdp":...}`
@@ -27,8 +36,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, http::header};
@@ -44,7 +54,9 @@ use crate::meross::MerossClient;
 use crate::meross::Position;
 use crate::meross::door::{self, OperateError, OperateOptions, Outcome};
 use crate::meross::watch::DoorStatus;
+use crate::pairing::{PairError, PairRequest, Pairing};
 use crate::status::{DeviceBoard, Reachability, VERSION};
+use crate::tls::{Peer, TlsListener};
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -308,9 +320,83 @@ async fn operate_garage_door(State(state): State<ApiState>, body: axum::body::By
     }
 }
 
-/// Serves until the listener fails.
+/// Serves plain HTTP until the listener fails: no certificates, so only on
+/// localhost (the Pi's status page and updater).
 pub async fn serve(listener: tokio::net::TcpListener, state: ApiState) -> std::io::Result<()> {
     axum::serve(listener, router(state)).await
+}
+
+/// The API for phones, over HTTPS: every route needs a paired phone's
+/// certificate, except `/api/health` and `/api/pair`.
+pub fn phone_router(state: ApiState, pairing: Arc<Pairing>) -> Router {
+    router(state)
+        .route_layer(middleware::from_fn_with_state(
+            pairing.clone(),
+            require_paired_phone,
+        ))
+        .merge(
+            Router::new()
+                .route("/api/pair", post(pair))
+                .with_state(pairing),
+        )
+}
+
+/// Serves [`phone_router`] until the runtime stops.
+pub async fn serve_tls(
+    listener: TlsListener,
+    state: ApiState,
+    pairing: Arc<Pairing>,
+) -> std::io::Result<()> {
+    axum::serve(
+        listener,
+        phone_router(state, pairing).into_make_service_with_connect_info::<Peer>(),
+    )
+    .await
+}
+
+async fn require_paired_phone(
+    State(pairing): State<Arc<Pairing>>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
+    request: Request,
+    next: Next,
+) -> Response {
+    // So the app can check an address is a hub before it's paired.
+    if request.uri().path() == "/api/health" {
+        return next.run(request).await;
+    }
+    match &peer.certificate {
+        Some(fp) if pairing.is_paired(fp) => next.run(request).await,
+        Some(fp) => {
+            warn!(peer = %peer.addr, certificate = %fp, "refused a phone that isn't paired (unpaired?)");
+            error(StatusCode::FORBIDDEN, NOT_PAIRED)
+        }
+        None => error(StatusCode::UNAUTHORIZED, NOT_PAIRED),
+    }
+}
+
+const NOT_PAIRED: &str = "This phone isn't paired with the hub.";
+
+async fn pair(State(pairing): State<Arc<Pairing>>, body: axum::body::Bytes) -> Response {
+    let Ok(request) = serde_json::from_slice::<PairRequest>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            r#"expected {"code":...,"public_key":...,"signature":...}"#,
+        );
+    };
+    match pairing.pair(&request).await {
+        Ok(reply) => Json(reply).into_response(),
+        Err(e) => {
+            let status = match e {
+                PairError::NotWaiting | PairError::Expired | PairError::WrongCode => {
+                    StatusCode::FORBIDDEN
+                }
+                PairError::BadKey => StatusCode::BAD_REQUEST,
+                PairError::Hub(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            warn!(%e, "pairing refused");
+            error(status, e.to_string())
+        }
+    }
 }
 
 async fn health() -> Json<serde_json::Value> {

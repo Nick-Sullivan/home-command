@@ -1,19 +1,139 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:home_command/hub/http_hub.dart';
 import 'package:home_command/hub/hub.dart';
 import 'package:home_command/hub/hub_finder.dart';
+import 'package:home_command/hub/hub_tls.dart';
+import 'package:home_command/hub/pairing_code.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+/// Stands in for the Keystore: "signs" by prefixing, and keeps what it's
+/// given.
+class _FakeKey implements PhoneKey {
+  ({Uint8List certificate, Uint8List ca, String pin})? stored;
+
+  @override
+  Future<Uint8List> publicKey() async => Uint8List.fromList([1, 2, 3]);
+
+  @override
+  Future<Uint8List> sign(Uint8List message) async =>
+      Uint8List.fromList([...utf8.encode('signed:'), ...message]);
+
+  @override
+  Future<void> store({
+    required Uint8List certificate,
+    required Uint8List ca,
+    required String pin,
+  }) async => stored = (certificate: certificate, ca: ca, pin: pin);
+}
+
 /// Replies shaped like the real hub API (`hub/src/api.rs`, checked live
-/// against the hub on 2026-11-29).
+/// against the hub on 2026-11-29; `/api/pair` against the hub's own tests in
+/// `hub/tests/pairing.rs`).
 void main() {
+  group('pairing', () {
+    test(
+      'sends the key and the signed code, then keeps the certificate',
+      () async {
+        late http.Request sent;
+        final key = _FakeKey();
+        final hub = HttpHub(
+          '192.168.1.10:8443',
+          pin: 'the-pin',
+          key: key,
+          client: MockClient((req) async {
+            sent = req;
+            return http.Response(
+              '{"name":"nick-pixel","certificate":"BAU=","ca":"Bgc="}',
+              200,
+            );
+          }),
+        );
+        await hub.pair('c0de');
+        expect(sent.method, 'POST');
+        expect(sent.url.toString(), 'https://192.168.1.10:8443/api/pair');
+        expect(jsonDecode(sent.body), {
+          'code': 'c0de',
+          'public_key': base64Encode([1, 2, 3]),
+          'signature': base64Encode(
+            utf8.encode('signed:homecommand-pair:c0de'),
+          ),
+        });
+        expect(key.stored?.certificate, [4, 5]);
+        expect(key.stored?.ca, [6, 7]);
+        expect(key.stored?.pin, 'the-pin');
+      },
+    );
+
+    test('the hub\'s refusal is passed on and nothing is kept', () async {
+      final key = _FakeKey();
+      final hub = HttpHub(
+        'h:8443',
+        pin: 'p',
+        key: key,
+        client: MockClient(
+          (_) async => http.Response('{"error":"Wrong pairing code."}', 403),
+        ),
+      );
+      await expectLater(
+        hub.pair('nope'),
+        throwsA(
+          isA<HubException>().having(
+            (e) => e.message,
+            'message',
+            'Wrong pairing code.',
+          ),
+        ),
+      );
+      expect(key.stored, isNull);
+    });
+
+    test('a garbled certificate is a bad reply', () async {
+      final key = _FakeKey();
+      final hub = HttpHub(
+        'h:8443',
+        pin: 'p',
+        key: key,
+        client: MockClient(
+          (_) async => http.Response('{"certificate":"%%%","ca":"Bgc="}', 200),
+        ),
+      );
+      await expectLater(hub.pair('c'), throwsA(isA<HubException>()));
+      expect(key.stored, isNull);
+    });
+
+    test('codes from hub pair are read; anything else is not', () {
+      // As `hub pair` prints it (see `links_carry_everything_escaped` in
+      // hub/src/pairing.rs).
+      final code = PairingCode.parse(
+        'homecommand://pair?hub=Home+hub&ca=abc-_&code=c0de'
+        '&addr=192.168.1.10%3A8443&addr=10.0.0.5%3A8443',
+      )!;
+      expect(code.hubName, 'Home hub');
+      expect(code.fingerprint, 'abc-_');
+      expect(code.code, 'c0de');
+      expect(code.addresses, ['192.168.1.10:8443', '10.0.0.5:8443']);
+
+      for (final bad in [
+        'https://example.com/?ca=a&code=b',
+        'homecommand://pair?ca=a',
+        'homecommand://pair?code=b',
+        'homecommand://other?ca=a&code=b',
+        'not a link',
+      ]) {
+        expect(PairingCode.parse(bad), isNull, reason: bad);
+      }
+    });
+  });
+
   test('cameras are read in order, skipping malformed entries', () async {
     late Uri asked;
     final hub = HttpHub(
       '192.168.1.10:8080',
+      pin: 'pin',
       client: MockClient((req) async {
         asked = req.url;
         return http.Response(
@@ -28,13 +148,14 @@ void main() {
       Camera(name: 'alfresco', live: false),
       Camera(name: 'water_feature', live: true),
     ]);
-    expect(asked.toString(), 'http://192.168.1.10:8080/api/cameras');
+    expect(asked.toString(), 'https://192.168.1.10:8080/api/cameras');
   });
 
   test('an offer is posted as JSON and the answer comes back', () async {
     late http.Request sent;
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((req) async {
         sent = req;
         return http.Response('{"type":"answer","sdp":"v=0 answer"}', 200);
@@ -51,6 +172,7 @@ void main() {
   test('the hub\'s own error message is passed on', () async {
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient(
         (_) async =>
             http.Response('{"error":"no camera named \\"porch\\""}', 404),
@@ -71,6 +193,7 @@ void main() {
   test('an unreachable hub, or a non-JSON reply, is a HubException', () async {
     final unreachable = HttpHub(
       '10.0.0.9:8080',
+      pin: 'pin',
       client: MockClient((_) async => throw http.ClientException('refused')),
     );
     await expectLater(
@@ -86,6 +209,7 @@ void main() {
 
     final garbled = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((_) async => http.Response('<html>', 200)),
     );
     await expectLater(garbled.cameras(), throwsA(isA<HubException>()));
@@ -102,6 +226,7 @@ void main() {
   test('isUp is true only for the hub\'s own health reply', () async {
     HttpHub replying(String body, [int status = 200]) => HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((req) async {
         expect(req.url.path, '/api/health');
         return http.Response(body, status);
@@ -113,6 +238,7 @@ void main() {
     expect(await replying('{"ok":true}', 500).isUp(), isFalse);
     final refused = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((_) async => throw http.ClientException('refused')),
     );
     expect(await refused.isUp(), isFalse);
@@ -123,6 +249,7 @@ void main() {
     final tried = <String>[];
     Hub hubAt(String address) => HttpHub(
       address,
+      pin: 'pin',
       client: MockClient((_) async {
         tried.add(address);
         return up.contains(address)
@@ -134,18 +261,19 @@ void main() {
       name: 'LAPTOP',
       addresses: ['172.20.0.1:8080', '192.168.1.10:8080', '10.0.0.5:8080'],
     );
-    expect(await reachableAddress(found, hubAt), '192.168.1.10:8080');
+    expect(await reachableAddress(found.addresses, hubAt), '192.168.1.10:8080');
     // Stops at the first that answers.
     expect(tried, ['172.20.0.1:8080', '192.168.1.10:8080']);
 
     up.clear();
-    expect(await reachableAddress(found, hubAt), isNull);
+    expect(await reachableAddress(found.addresses, hubAt), isNull);
   });
 
   test('the garage door is read; unknown states read as unknown', () async {
     String reply = '{"name":"garage_door","state":"closed","online":true}';
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((req) async {
         expect(req.url.path, '/api/garage-door');
         return http.Response(reply, 200);
@@ -171,6 +299,7 @@ void main() {
     late http.Request sent;
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((req) async {
         sent = req;
         return http.Response(
@@ -189,6 +318,7 @@ void main() {
   test('a door that didn\'t get there passes on the hub\'s message', () async {
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient(
         (_) async => http.Response(
           '{"error":"The door is still open after 45s.","state":"open"}',
@@ -213,6 +343,7 @@ void main() {
     late Uri asked;
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((req) async {
         asked = req.url;
         return http.Response(
@@ -237,6 +368,7 @@ void main() {
     late http.Request sent;
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient((req) async {
         sent = req;
         return http.Response(
@@ -255,6 +387,7 @@ void main() {
   test('a switch that failed passes on the hub\'s message', () async {
     final hub = HttpHub(
       'h:8080',
+      pin: 'pin',
       client: MockClient(
         (_) async => http.Response(
           '{"error":"driveway_lights: the plug didn\'t answer within 5s"}',

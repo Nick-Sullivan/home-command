@@ -25,6 +25,22 @@ class _FakeHub implements Hub {
   @override
   Future<bool> isUp() async => !down;
 
+  /// The CA fingerprint it was last asked for with.
+  String? pin;
+
+  /// Codes it was paired with.
+  final pairCodes = <String>[];
+
+  /// If set, pairing fails with this (like the hub's 403).
+  String? pairError;
+
+  @override
+  Future<void> pair(String code) async {
+    if (down) throw HubException("Can't reach the hub at $address.");
+    pairCodes.add(code);
+    if (pairError case final error?) throw HubException(error);
+  }
+
   @override
   Future<List<Camera>> cameras() async {
     if (down) throw HubException("Can't reach the hub at $address.");
@@ -157,12 +173,22 @@ late Map<String, _FakeHub> _hubs;
 late List<_FakePlayer> _players;
 late _FakeFinder _finder;
 
-_FakeHub _hubAt(String address) =>
+/// The fake hub at [address], to set up or inspect.
+_FakeHub _hub(String address) =>
     _hubs.putIfAbsent(address, () => _FakeHub(address));
+
+_FakeHub _hubAt(String address, String pin) => _hub(address)..pin = pin;
+
+/// The hub CA fingerprint the app pairs with in these tests.
+const _pin = 'Q0EtZmluZ2VycHJpbnQ';
+
+/// What the next scan reads; null as if cancelled.
+String? _scanned;
 
 Future<AppSettings> _pumpApp(
   WidgetTester tester, {
   Map<String, Object> saved = const {},
+  String? startLink,
 }) async {
   tester.view.physicalSize = const Size(1080, 2220);
   tester.view.devicePixelRatio = 2.75;
@@ -170,6 +196,7 @@ Future<AppSettings> _pumpApp(
   _hubs = {};
   _players = [];
   _finder = _FakeFinder();
+  _scanned = null;
   SharedPreferences.setMockInitialValues(saved);
   final settings = await AppSettings.open();
   addTearDown(settings.dispose);
@@ -178,6 +205,8 @@ Future<AppSettings> _pumpApp(
       settings: settings,
       hubAt: _hubAt,
       finder: _finder,
+      scan: (_) async => _scanned,
+      startLink: startLink,
       playerFor: (hub, camera) {
         final player = _FakePlayer(camera);
         _players.add(player);
@@ -218,20 +247,26 @@ Future<void> _openTransition(WidgetTester tester) async {
 
 void main() {
   group('first run', () {
-    testWidgets('asks for the hub, then goes Home; Cameras lists them', (
+    /// A pairing link as `hub pair` prints it.
+    String link({String code = 'c0de', List<String> addr = const []}) => [
+      'homecommand://pair?hub=PI&ca=$_pin&code=$code',
+      for (final a in addr) 'addr=${Uri.encodeQueryComponent(a)}',
+    ].join('&');
+
+    testWidgets('asks to pair, then goes Home; Cameras lists them', (
       tester,
     ) async {
       final settings = await _pumpApp(tester);
-      expect(find.text('Hub address'), findsOneWidget);
-
-      await tester.enterText(
-        find.byKey(const ValueKey('hub-address')),
-        ' 10.0.2.2:8080 ',
-      );
-      await tester.tap(find.text('Connect'));
+      // Nothing to type until paired.
+      expect(find.text('Hub address'), findsNothing);
+      _scanned = link(addr: ['192.168.1.50:8443']);
+      await tester.tap(find.text('Scan pairing code'));
       await tester.pumpAndSettle();
 
-      expect(settings.hubAddress, '10.0.2.2:8080');
+      expect(_hub('192.168.1.50:8443').pairCodes, ['c0de']);
+      expect(_hub('192.168.1.50:8443').pin, _pin);
+      expect(settings.hubAddress, '192.168.1.50:8443');
+      expect(settings.hubPin, _pin);
       expect(find.text('Home'), findsOneWidget);
       await _openCameras(tester);
       expect(
@@ -248,26 +283,84 @@ void main() {
       expect(_players.map((p) => p.camera), ['front', 'garage']);
     });
 
-    testWidgets('an unreachable hub says so, and nothing is saved', (
+    testWidgets('the hub refusing the code says why, and nothing is saved', (
       tester,
     ) async {
       final settings = await _pumpApp(tester);
-      _hubAt('10.0.0.9:8080').down = true;
-      await tester.enterText(
-        find.byKey(const ValueKey('hub-address')),
-        '10.0.0.9:8080',
-      );
-      await tester.tap(find.text('Connect'));
+      _hub('192.168.1.50:8443').pairError =
+          'The pairing code has expired. Make a new one.';
+      _scanned = link(addr: ['192.168.1.50:8443']);
+      await tester.tap(find.text('Scan pairing code'));
       await tester.pumpAndSettle();
 
-      expect(find.text("Can't reach the hub at 10.0.0.9:8080."), findsOne);
-      expect(settings.hubAddress, isNull);
+      expect(
+        find.text('The pairing code has expired. Make a new one.'),
+        findsOne,
+      );
+      expect(settings.hasHub, isFalse);
+      expect(find.text('Home'), findsNothing);
+    });
+
+    testWidgets('an unreachable hub says so', (tester) async {
+      final settings = await _pumpApp(tester);
+      _hub('192.168.1.50:8443').down = true;
+      _scanned = link(addr: ['192.168.1.50:8443']);
+      await tester.tap(find.text('Scan pairing code'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text("Can't reach PI. Is this phone on the same Wi-Fi?"),
+        findsOne,
+      );
+      expect(settings.hasHub, isFalse);
+    });
+
+    testWidgets('a QR code that isn\'t for pairing says so', (tester) async {
+      await _pumpApp(tester);
+      _scanned = 'https://example.com/';
+      await tester.tap(find.text('Scan pairing code'));
+      await tester.pumpAndSettle();
+      expect(find.text("That isn't a pairing code."), findsOne);
+    });
+
+    testWidgets('the hub found on the network with the same CA is used when '
+        'the code\'s addresses don\'t answer', (tester) async {
+      final settings = await _pumpApp(tester);
+      _hub('172.20.0.1:8443').down = true;
+      _finder.see(const [
+        FoundHub(name: 'OTHER', addresses: ['192.168.1.60:8443'], ca: 'nope'),
+        FoundHub(name: 'PI', addresses: ['192.168.1.50:8443'], ca: _pin),
+      ]);
+      await tester.pumpAndSettle();
+      _scanned = link(addr: ['172.20.0.1:8443']);
+      await tester.tap(find.text('Scan pairing code'));
+      await tester.pumpAndSettle();
+
+      expect(settings.hubAddress, '192.168.1.50:8443');
+      expect(_hub('192.168.1.60:8443').pairCodes, isEmpty);
+    });
+
+    testWidgets('a start link pairs straight away', (tester) async {
+      final settings = await _pumpApp(
+        tester,
+        startLink: link(addr: ['10.0.2.2:8443']),
+      );
+      expect(_hub('10.0.2.2:8443').pairCodes, ['c0de']);
+      expect(settings.hubAddress, '10.0.2.2:8443');
+      expect(find.text('Home'), findsOneWidget);
+    });
+
+    testWidgets('a hub saved before pairing existed asks to pair', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: {'hubAddress': '192.168.1.10:8080'});
+      expect(find.text('Scan pairing code'), findsOneWidget);
       expect(find.text('Home'), findsNothing);
     });
   });
 
   group('home', () {
-    const saved = {'hubAddress': '192.168.1.10:8080'};
+    const saved = {'hubAddress': '192.168.1.10:8080', 'hubPin': _pin};
 
     testWidgets('has Cameras and Garage door side by side, then Lights', (
       tester,
@@ -302,7 +395,7 @@ void main() {
   });
 
   group('lights', () {
-    const saved = {'hubAddress': '192.168.1.10:8080'};
+    const saved = {'hubAddress': '192.168.1.10:8080', 'hubPin': _pin};
     Finder light(String name) => find.byKey(ValueKey(('light', name)));
     SwitchListTile tile(WidgetTester tester, String name) =>
         tester.widget<SwitchListTile>(light(name));
@@ -310,7 +403,7 @@ void main() {
     /// From Home into Lights, with the hub reporting [as].
     Future<_FakeHub> openLights(WidgetTester tester, {List<Light>? as}) async {
       await _pumpApp(tester, saved: saved);
-      final hub = _hubAt('192.168.1.10:8080');
+      final hub = _hub('192.168.1.10:8080');
       if (as != null) hub.lightList = as;
       await tester.tap(_homeTile('lights'));
       await tester.pumpAndSettle();
@@ -343,7 +436,7 @@ void main() {
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
-      _hubAt('192.168.1.10:8080').lightList = const [
+      _hub('192.168.1.10:8080').lightList = const [
         Light(
           name: 'driveway_lights',
           on: false,
@@ -437,7 +530,7 @@ void main() {
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
-      final hub = _hubAt('192.168.1.10:8080')..down = true;
+      final hub = _hub('192.168.1.10:8080')..down = true;
       await tester.tap(_homeTile('lights'));
       await tester.pumpAndSettle();
       expect(find.text("Can't reach the hub at 192.168.1.10:8080."), findsOne);
@@ -450,7 +543,7 @@ void main() {
   });
 
   group('garage door', () {
-    const saved = {'hubAddress': '192.168.1.10:8080'};
+    const saved = {'hubAddress': '192.168.1.10:8080', 'hubPin': _pin};
     Finder part(String name) => find.byKey(ValueKey(('garage-door', name)));
     String stateText(WidgetTester tester) =>
         tester.widget<Text>(part('state')).data!;
@@ -469,7 +562,7 @@ void main() {
     /// From Home into the Garage door screen, with the hub reporting [as].
     Future<_FakeHub> openDoor(WidgetTester tester, {GarageDoor? as}) async {
       await _pumpApp(tester, saved: saved);
-      final hub = _hubAt('192.168.1.10:8080');
+      final hub = _hub('192.168.1.10:8080');
       if (as != null) hub.door = as;
       await tester.tap(_homeTile('garage-door'));
       await tester.pumpAndSettle();
@@ -498,7 +591,7 @@ void main() {
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
-      _hubAt('192.168.1.10:8080').door = const GarageDoor(
+      _hub('192.168.1.10:8080').door = const GarageDoor(
         name: 'garage_door',
         position: DoorPosition.closed,
         online: true,
@@ -586,7 +679,7 @@ void main() {
 
     testWidgets('a hub that is down says so', (tester) async {
       await _pumpApp(tester, saved: saved);
-      _hubAt('192.168.1.10:8080').down = true;
+      _hub('192.168.1.10:8080').down = true;
       await tester.tap(_homeTile('garage-door'));
       await tester.pumpAndSettle();
       expect(find.text("Can't reach the hub at 192.168.1.10:8080."), findsOne);
@@ -595,7 +688,7 @@ void main() {
   });
 
   group('with a hub', () {
-    const saved = {'hubAddress': '192.168.1.10:8080'};
+    const saved = {'hubAddress': '192.168.1.10:8080', 'hubPin': _pin};
 
     Finder videoIn(String camera) => find.descendant(
       of: _camera(camera),
@@ -689,7 +782,7 @@ void main() {
     testWidgets('a refresh starts a camera that came back', (tester) async {
       await _pumpApp(tester, saved: saved);
       await _openCameras(tester);
-      _hubAt('192.168.1.10:8080').cameraList = const [
+      _hub('192.168.1.10:8080').cameraList = const [
         Camera(name: 'front', live: true),
         Camera(name: 'garage', live: true),
         Camera(name: 'alfresco', live: true),
@@ -707,7 +800,7 @@ void main() {
     testWidgets('a failed refresh keeps the list and says why', (tester) async {
       await _pumpApp(tester, saved: saved);
       await _openCameras(tester);
-      _hubAt('192.168.1.10:8080').down = true;
+      _hub('192.168.1.10:8080').down = true;
       await tester.drag(find.text('Front'), const Offset(0, 300));
       await tester.pumpAndSettle();
       expect(find.text('Front'), findsOneWidget);
@@ -723,7 +816,7 @@ void main() {
     testWidgets('the hub address is changed from Home; Cameras then lists '
         'the new hub\'s', (tester) async {
       final settings = await _pumpApp(tester, saved: saved);
-      _hubAt('192.168.1.50:8080').cameraList = const [
+      _hub('192.168.1.50:8080').cameraList = const [
         Camera(name: 'water_feature', live: true),
       ];
       await tester.tap(find.byIcon(Icons.settings));
@@ -752,14 +845,18 @@ void main() {
     tester.view.physicalSize = const Size(1080, 2220);
     tester.view.devicePixelRatio = 2.75;
     addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues({'hubAddress': address});
+    SharedPreferences.setMockInitialValues({
+      'hubAddress': address,
+      'hubPin': _pin,
+    });
     final settings = await AppSettings.open();
-    _hubAt(address).down = true;
+    _hub(address).down = true;
     await tester.pumpWidget(
       MyApp(
         settings: settings,
         hubAt: _hubAt,
         finder: _FakeFinder(),
+        scan: (_) async => null,
         playerFor: (hub, camera) {
           final player = _FakePlayer(camera);
           _players.add(player);
@@ -771,7 +868,7 @@ void main() {
     await _openCameras(tester);
     expect(find.text("Can't reach the hub at $address."), findsOneWidget);
 
-    _hubAt(address).down = false;
+    _hub(address).down = false;
     await tester.tap(find.text('Retry'));
     await tester.pump();
     await _allPlaying(tester);
@@ -780,102 +877,129 @@ void main() {
 
   group('finding hubs', () {
     Finder foundHub(String name) => find.byKey(ValueKey(('found-hub', name)));
+    const saved = {'hubAddress': '192.168.1.10:8443', 'hubPin': _pin};
 
-    testWidgets('a hub on the network is listed; tapping it connects', (
+    /// Home, then the Hub screen.
+    Future<AppSettings> openHub(WidgetTester tester) async {
+      final settings = await _pumpApp(tester, saved: saved);
+      await tester.tap(find.byIcon(Icons.settings));
+      await tester.pumpAndSettle();
+      return settings;
+    }
+
+    testWidgets(
+      'the paired hub on the network is listed; tapping it connects',
+      (tester) async {
+        final settings = await openHub(tester);
+        expect(_finder.searches, 1);
+
+        _finder.see(const [
+          FoundHub(name: 'PI', addresses: ['192.168.1.50:8443'], ca: _pin),
+        ]);
+        await tester.pumpAndSettle();
+        expect(foundHub('PI'), findsOneWidget);
+        expect(find.text('192.168.1.50:8443'), findsWidgets);
+        // Found, so the searching bar has gone.
+        expect(find.byKey(const ValueKey('searching')), findsNothing);
+        // Above the field for typing one in.
+        expect(
+          tester.getRect(foundHub('PI')).top,
+          lessThan(
+            tester.getRect(find.byKey(const ValueKey('hub-address'))).top,
+          ),
+        );
+
+        await tester.tap(foundHub('PI'));
+        await tester.pumpAndSettle();
+        expect(settings.hubAddress, '192.168.1.50:8443');
+        expect(_hub('192.168.1.50:8443').pin, _pin);
+        expect(find.text('Home'), findsOneWidget);
+      },
+    );
+
+    testWidgets('only the paired hub, at an address that answers, is offered', (
       tester,
     ) async {
-      final settings = await _pumpApp(tester);
-      expect(_finder.searches, 1);
-
-      _finder.see(const [
-        FoundHub(name: 'LAPTOP', addresses: ['192.168.1.10:8080']),
-      ]);
-      await tester.pumpAndSettle();
-      expect(foundHub('LAPTOP'), findsOneWidget);
-      expect(find.text('192.168.1.10:8080'), findsWidgets);
-      // Found, so the searching bar has gone.
-      expect(find.byKey(const ValueKey('searching')), findsNothing);
-      // Above the field for typing one in.
-      expect(
-        tester.getRect(foundHub('LAPTOP')).top,
-        lessThan(tester.getRect(find.byKey(const ValueKey('hub-address'))).top),
-      );
-
-      await tester.tap(foundHub('LAPTOP'));
-      await tester.pumpAndSettle();
-      expect(settings.hubAddress, '192.168.1.10:8080');
-      expect(find.text('Home'), findsOneWidget);
-    });
-
-    testWidgets('only an address that answers is offered', (tester) async {
-      await _pumpApp(tester);
+      await openHub(tester);
       // The WSL address is advertised but unreachable from the phone.
-      _hubAt('172.20.0.1:8080').down = true;
-      _hubAt('192.168.1.99:8080').down = true;
+      _hub('172.20.0.1:8443').down = true;
+      _hub('192.168.1.99:8443').down = true;
       _finder.see(const [
         FoundHub(
-          name: 'LAPTOP',
-          addresses: ['172.20.0.1:8080', '192.168.1.10:8080'],
+          name: 'PI',
+          addresses: ['172.20.0.1:8443', '192.168.1.50:8443'],
+          ca: _pin,
         ),
-        FoundHub(name: 'GONE', addresses: ['192.168.1.99:8080']),
+        FoundHub(name: 'GONE', addresses: ['192.168.1.99:8443'], ca: _pin),
+        // Someone else's hub, or one older than pairing.
+        FoundHub(name: 'NEIGHBOUR', addresses: ['192.168.1.70:8443'], ca: 'x'),
+        FoundHub(name: 'OLD', addresses: ['192.168.1.80:8080']),
       ]);
       await tester.pumpAndSettle();
       expect(
         find.descendant(
-          of: foundHub('LAPTOP'),
-          matching: find.text('192.168.1.10:8080'),
+          of: foundHub('PI'),
+          matching: find.text('192.168.1.50:8443'),
         ),
         findsOneWidget,
       );
       expect(foundHub('GONE'), findsNothing);
+      expect(foundHub('NEIGHBOUR'), findsNothing);
+      expect(foundHub('OLD'), findsNothing);
     });
 
     testWidgets('a hub that leaves the network drops off the list', (
       tester,
     ) async {
-      await _pumpApp(tester);
+      await openHub(tester);
       _finder.see(const [
-        FoundHub(name: 'LAPTOP', addresses: ['192.168.1.10:8080']),
+        FoundHub(name: 'PI', addresses: ['192.168.1.50:8443'], ca: _pin),
       ]);
       await tester.pumpAndSettle();
-      expect(foundHub('LAPTOP'), findsOneWidget);
+      expect(foundHub('PI'), findsOneWidget);
       _finder.see(const []);
       await tester.pumpAndSettle();
-      expect(foundHub('LAPTOP'), findsNothing);
+      expect(foundHub('PI'), findsNothing);
     });
 
     testWidgets('with none found, the search gives up and typing still works', (
       tester,
     ) async {
-      final settings = await _pumpApp(tester);
+      final settings = await openHub(tester);
       await tester.pump(const Duration(seconds: 11));
       expect(find.byKey(const ValueKey('searching')), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('hub-address')),
-        '10.0.2.2:8080',
+        '10.0.2.2:8443',
       );
       await tester.tap(find.text('Connect'));
       await tester.pumpAndSettle();
-      expect(settings.hubAddress, '10.0.2.2:8080');
+      expect(settings.hubAddress, '10.0.2.2:8443');
+      expect(settings.hubPin, _pin);
     });
 
-    testWidgets('the saved hub is ticked when changing hubs', (tester) async {
-      await _pumpApp(tester, saved: {'hubAddress': '192.168.1.10:8080'});
-      await tester.tap(find.byIcon(Icons.settings));
-      await tester.pumpAndSettle();
-      // Searching again from the settings screen.
-      expect(_finder.searches, 1);
+    testWidgets('the saved hub is ticked', (tester) async {
+      await openHub(tester);
       _finder.see(const [
-        FoundHub(name: 'LAPTOP', addresses: ['192.168.1.10:8080']),
-        FoundHub(name: 'PI', addresses: ['192.168.1.50:8080']),
+        FoundHub(name: 'PI', addresses: ['192.168.1.10:8443'], ca: _pin),
       ]);
       await tester.pumpAndSettle();
-      Finder tick(String name) => find.descendant(
-        of: foundHub(name),
-        matching: find.byIcon(Icons.check),
+      expect(
+        find.descendant(of: foundHub('PI'), matching: find.byIcon(Icons.check)),
+        findsOneWidget,
       );
-      expect(tick('LAPTOP'), findsOneWidget);
-      expect(tick('PI'), findsNothing);
+    });
+
+    testWidgets('scanning again pairs with another hub', (tester) async {
+      final settings = await openHub(tester);
+      _scanned =
+          'homecommand://pair?hub=NEW&ca=bmV3&code=abc&addr=192.168.1.90%3A8443';
+      await tester.tap(find.text('Scan pairing code'));
+      await tester.pumpAndSettle();
+      expect(_hub('192.168.1.90:8443').pairCodes, ['abc']);
+      expect(settings.hubAddress, '192.168.1.90:8443');
+      expect(settings.hubPin, 'bmV3');
+      expect(find.text('Home'), findsOneWidget);
     });
   });
 }

@@ -123,11 +123,20 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
     final movingTo = _controller.movingTo;
     final known = door.online && door.position != DoorPosition.unknown;
     final label = switch ((known, door.position)) {
-      (false, _) => 'Not responding',
+      (false, _) || (_, DoorPosition.unknown) => 'Not responding',
       (_, DoorPosition.open) => 'Open',
       (_, DoorPosition.closed) => 'Closed',
-      (_, DoorPosition.unknown) => 'Not responding',
+      (_, DoorPosition.opening) => 'Opening',
+      (_, DoorPosition.closing) => 'Closing',
     };
+    // A move under way: one sent from here, or one the camera sees.
+    final moving =
+        movingTo ??
+        switch (door.position) {
+          DoorPosition.opening => DoorPosition.open,
+          DoorPosition.closing => DoorPosition.closed,
+          _ => null,
+        };
     final target = door.position == DoorPosition.open
         ? DoorPosition.closed
         : DoorPosition.open;
@@ -139,9 +148,10 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
         children: [
           if (showIcon) ...[
             Icon(
-              door.position == DoorPosition.open
-                  ? Icons.garage_outlined
-                  : Icons.garage,
+              switch (door.position) {
+                DoorPosition.closed || DoorPosition.unknown => Icons.garage,
+                _ => Icons.garage_outlined,
+              },
               size: 120,
               color: known
                   ? theme.colorScheme.onSurface
@@ -160,10 +170,10 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
             height: 56,
             child: FilledButton(
               key: const ValueKey(('garage-door', 'move')),
-              onPressed: known && movingTo == null
+              onPressed: known && moving == null
                   ? () => _confirmMove(target)
                   : null,
-              child: movingTo == null
+              child: moving == null
                   ? Text(target == DoorPosition.open ? 'Open' : 'Close')
                   : Row(
                       mainAxisSize: MainAxisSize.min,
@@ -174,9 +184,7 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
                         ),
                         const SizedBox(width: 12),
                         Text(
-                          movingTo == DoorPosition.open
-                              ? 'Opening…'
-                              : 'Closing…',
+                          moving == DoorPosition.open ? 'Opening…' : 'Closing…',
                         ),
                       ],
                     ),

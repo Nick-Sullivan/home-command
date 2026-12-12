@@ -4,17 +4,21 @@ import 'package:flutter/foundation.dart';
 
 import '../hub/hub.dart';
 
-/// The garage door while its screen is open: polls the hub for its state,
-/// and moves it. Only one move at a time.
+/// The garage door while its screen is open: polls the hub for its state
+/// (more often while the door moves), and moves it. Only one move at a
+/// time.
 class GarageDoorController extends ChangeNotifier {
   GarageDoorController(
     this._hub, {
     this.pollEvery = const Duration(seconds: 3),
+    this.pollWhileMoving = const Duration(seconds: 1),
   });
 
   final Hub _hub;
   final Duration pollEvery;
+  final Duration pollWhileMoving;
   Timer? _timer;
+  bool _started = false;
   bool _disposed = false;
 
   GarageDoor? _door;
@@ -32,8 +36,21 @@ class GarageDoorController extends ChangeNotifier {
 
   /// Starts polling.
   void start() {
-    _refresh();
-    _timer ??= Timer.periodic(pollEvery, (_) => _refresh());
+    if (_started) return;
+    _started = true;
+    _poll();
+  }
+
+  Future<void> _poll() async {
+    await _refresh();
+    _scheduleNext();
+  }
+
+  void _scheduleNext() {
+    if (_disposed) return;
+    _timer?.cancel();
+    final moving = _door?.position.moving ?? false;
+    _timer = Timer(moving ? pollWhileMoving : pollEvery, _poll);
   }
 
   Future<void> _refresh() async {
@@ -63,6 +80,8 @@ class GarageDoorController extends ChangeNotifier {
     } finally {
       _movingTo = null;
       _notify();
+      // The reply may say it's still moving: poll sooner.
+      if (_started) _scheduleNext();
     }
   }
 

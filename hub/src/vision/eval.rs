@@ -1,0 +1,337 @@
+//! Scores the [`Detector`] on clips recorded with `vision-lab/record.ps1`
+//! and labelled in their `labels.csv`, with the same scorecard as the lab's
+//! `evaluate.py`: per clip, the share of frames in the right state
+//! (ignoring [`TOLERANCE`] either side of each labelled change), how often
+//! the state changed against how often it should have, and how long each
+//! change took to show.
+//!
+//! The clips are personal footage and stay on the laptop
+//! (`vision-lab/data/`, gitignored).
+
+use std::fmt;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+
+use super::frame::{Gray, H, W};
+use super::source::decode_args;
+use super::{Detector, Framing, State};
+use crate::meross::Position;
+
+/// Seconds either side of a labelled change that aren't scored.
+pub const TOLERANCE: f64 = 0.3;
+
+/// The labelled clips in `data`, by name.
+pub fn labelled(data: &Path) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(data).with_context(|| format!("reading {}", data.display()))? {
+        let dir = entry?.path();
+        if dir.join("sub.mkv").exists() && dir.join("labels.csv").exists() {
+            names.push(entry_name(&dir));
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn entry_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// A labelled stretch of a clip, in seconds from its first frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub start: f64,
+    pub end: f64,
+    pub state: String,
+}
+
+pub struct Clip {
+    pub name: String,
+    video: PathBuf,
+    /// Each frame's arrival time, Unix seconds.
+    pub times: Vec<f64>,
+    /// The opener's sensor alongside: (Unix seconds, reading).
+    pub sensor: Vec<(f64, Option<Position>)>,
+    pub labels: Vec<Segment>,
+}
+
+impl Clip {
+    pub fn load(data: &Path, name: &str, ffmpeg: &Path) -> Result<Self> {
+        let dir = data.join(name);
+        let video = dir.join("sub.mkv");
+        Ok(Self {
+            name: name.into(),
+            times: frame_times(ffmpeg, &video)?,
+            sensor: sensor_csv(&dir.join("meross.csv"))?,
+            labels: labels_csv(&dir.join("labels.csv"))?,
+            video,
+        })
+    }
+
+    /// The sensor's last reading at `t`.
+    pub fn sensor_at(&self, t: f64) -> Option<Position> {
+        let mut state = None;
+        for &(when, reading) in &self.sensor {
+            if when > t {
+                break;
+            }
+            state = reading;
+        }
+        state
+    }
+
+    /// The labelled state at `rel` s, and whether it's within TOLERANCE of a
+    /// change.
+    fn label_at(&self, rel: f64) -> (&str, bool) {
+        let near = self.labels[1..]
+            .iter()
+            .any(|s| (rel - s.start).abs() < TOLERANCE);
+        let state = self
+            .labels
+            .iter()
+            .find(|s| s.start <= rel && rel < s.end)
+            .or(self.labels.last())
+            .map_or("", |s| s.state.as_str());
+        (state, near)
+    }
+}
+
+/// Arrival times from the container (record.ps1 keeps them absolute).
+/// ffmpeg gives the first keyframe pts 0; it gets the next frame's time
+/// minus one frame instead.
+fn frame_times(ffmpeg: &Path, video: &Path) -> Result<Vec<f64>> {
+    let out = Command::new(ffmpeg)
+        .args(["-hide_banner", "-copyts", "-i"])
+        .arg(video)
+        .args([
+            "-map", "0:v", "-c", "copy", "-copyts", "-f", "framecrc", "-",
+        ])
+        .stderr(Stdio::null())
+        .output()
+        .with_context(|| format!("running {}", ffmpeg.display()))?;
+    if !out.status.success() {
+        bail!("ffmpeg couldn't read {}", video.display());
+    }
+    let mut t: Vec<f64> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| l.split(',').nth(1)?.trim().parse::<i64>().ok())
+        .map(|ms| ms as f64 / 1000.0) // matroska: milliseconds
+        .collect();
+    if t.len() > 2 && t[0] == 0.0 {
+        t[0] = t[1] - (t[2] - t[1]);
+    }
+    Ok(t)
+}
+
+fn sensor_csv(path: &Path) -> Result<Vec<(f64, Option<Position>)>> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(text
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let (when, position) = line.split_once(',')?;
+            let position = match position.trim() {
+                "open" => Some(Position::Open),
+                "closed" => Some(Position::Closed),
+                _ => None,
+            };
+            Some((when.trim().parse().ok()?, position))
+        })
+        .collect())
+}
+
+/// `start_s,end_s,state,...`; notes (the last column) never hold commas.
+fn labels_csv(path: &Path) -> Result<Vec<Segment>> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    parse_labels(&text).with_context(|| format!("in {}", path.display()))
+}
+
+pub fn parse_labels(text: &str) -> Result<Vec<Segment>> {
+    let mut segs = Vec::new();
+    for line in text.lines().skip(1).filter(|l| !l.trim().is_empty()) {
+        let cols: Vec<&str> = line.splitn(4, ',').collect();
+        let [start, end, state, ..] = cols[..] else {
+            bail!("bad line {line:?}");
+        };
+        segs.push(Segment {
+            start: start.trim().parse()?,
+            end: end.trim().parse()?,
+            state: state.trim().into(),
+        });
+    }
+    if segs.is_empty() {
+        bail!("no labels");
+    }
+    Ok(segs)
+}
+
+/// Decoded frames, read from an ffmpeg child.
+struct Decoder {
+    child: Child,
+    buf: Vec<u8>,
+}
+
+impl Decoder {
+    fn start(ffmpeg: &Path, video: &Path) -> Result<Self> {
+        let child = Command::new(ffmpeg)
+            .args(decode_args(&video.to_string_lossy(), false))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .with_context(|| format!("running {}", ffmpeg.display()))?;
+        Ok(Self {
+            child,
+            buf: vec![0; W * H * 3],
+        })
+    }
+}
+
+impl Iterator for Decoder {
+    type Item = Gray;
+    fn next(&mut self) -> Option<Gray> {
+        let out = self.child.stdout.as_mut()?;
+        out.read_exact(&mut self.buf).ok()?;
+        Some(Gray::from_bgr(W, H, &self.buf))
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub struct Score {
+    pub name: String,
+    pub accuracy: f64,
+    pub changes: usize,
+    pub expected_changes: usize,
+    /// Per labelled change: from, to, and how late it showed (`None`: never).
+    pub latencies: Vec<(String, String, Option<f64>)>,
+}
+
+impl Score {
+    /// Every labelled change seen, and no others.
+    pub fn passes(&self) -> bool {
+        self.changes == self.expected_changes && self.latencies.iter().all(|(_, _, d)| d.is_some())
+    }
+}
+
+impl fmt::Display for Score {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lat: Vec<String> = self
+            .latencies
+            .iter()
+            .map(|(a, b, d)| match d {
+                Some(d) => format!("{a}->{b} {d:+.1}s"),
+                None => format!("{a}->{b} never"),
+            })
+            .collect();
+        write!(
+            f,
+            "{:20} {:5.1}% right, {} changes (want {}); {}",
+            self.name,
+            self.accuracy * 100.0,
+            self.changes,
+            self.expected_changes,
+            lat.join(", ")
+        )
+    }
+}
+
+/// Runs the detector over a clip and scores it. With `dump`, writes each
+/// frame's reading there (seconds, state, travel, camera offset, sensor).
+pub fn evaluate(
+    clip: &Clip,
+    ffmpeg: &Path,
+    framing: &Framing,
+    mut dump: Option<&mut dyn Write>,
+) -> Result<Score> {
+    let mut detector = Detector::new(framing.clone());
+    let t0 = *clip.times.first().context("no frames")?;
+    let mut states: Vec<(f64, State)> = Vec::with_capacity(clip.times.len());
+    for (gray, &t) in Decoder::start(ffmpeg, &clip.video)?.zip(&clip.times) {
+        let sensor = clip.sensor_at(t);
+        let r = detector.update(&gray, t, sensor);
+        if let Some(out) = dump.as_mut() {
+            let sensor = sensor.map_or("?".into(), |p| p.to_string());
+            writeln!(
+                out,
+                "{:7.2} {:8} {:6.1} {:+6.1} {:+6.1} {sensor}",
+                t - t0,
+                r.state.to_string(),
+                r.travel,
+                r.dx,
+                r.dy
+            )?;
+        }
+        states.push((t - t0, r.state));
+    }
+    if states.is_empty() {
+        bail!("{}: no frames decoded", clip.name);
+    }
+
+    let (mut counted, mut right) = (0usize, 0usize);
+    for &(rel, state) in &states {
+        let (want, near) = clip.label_at(rel);
+        if !near {
+            counted += 1;
+            right += usize::from(state.to_string() == want);
+        }
+    }
+    let changes = states.windows(2).filter(|w| w[0].1 != w[1].1).count();
+    let latencies = clip
+        .labels
+        .windows(2)
+        .map(|w| {
+            let (prev, seg) = (&w[0], &w[1]);
+            let hit = states
+                .iter()
+                .find(|&&(rel, s)| rel >= seg.start - TOLERANCE && s.to_string() == seg.state)
+                .map(|&(rel, _)| rel - seg.start);
+            (prev.state.clone(), seg.state.clone(), hit)
+        })
+        .collect();
+    Ok(Score {
+        name: clip.name.clone(),
+        accuracy: right as f64 / counted.max(1) as f64,
+        changes,
+        expected_changes: clip.labels.len() - 1,
+        latencies,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_parse_with_notes_and_empty_columns() {
+        let segs = parse_labels(
+            "start_s,end_s,state,position_pct,note\n\
+             0.0,3.4,closed,0,car inside; IR\n\
+             3.4,20.3,opening,,\n",
+        )
+        .unwrap();
+        assert_eq!(segs.len(), 2);
+        assert_eq!(
+            segs[1],
+            Segment {
+                start: 3.4,
+                end: 20.3,
+                state: "opening".into()
+            }
+        );
+        assert!(parse_labels("start_s,end_s,state\n").is_err());
+    }
+}

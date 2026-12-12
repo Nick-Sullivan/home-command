@@ -11,6 +11,7 @@ Everything runs **on this Windows laptop** on the home Wi-Fi; no Pi yet. Device 
 - **Pairing + mTLS** (phase 4, 2026-12-12; `hub/src/pairing.rs`, `hub/src/tls.rs`, `app/.../HubTls.kt`): the hub makes its own CA; `hub pair <name>` (on the Pi: `deploy/pi/pair.ps1`) shows a QR with the CA fingerprint and a one-time code; the app's Android Keystore key gets a client certificate; `hub unpair` revokes. Phones use HTTPS on `:8443` and need a paired certificate; plain HTTP is localhost-only (`:8080`, for the status page and updater). Checked on the emulator against the laptop hub (pair, read lights, unpair → refused); not yet on the phone or the Pi.
 - **Hub API** (`hub/src/api.rs`): the camera list, the WebRTC handshake passed through to go2rtc, `GET`/`POST /api/garage-door`, and `GET /api/lights` / `POST /api/lights/{name}`.
 - **Android app** (`app/`, package `com.homecommand.app`): Home → Cameras (list → live video), Lights (a switch per light), and Garage door (the linked garage camera above the state and one Open/Close button with a confirm dialog). Verified on the phone and the emulator.
+- **Door state from the camera** (2026-12-13; `hub/src/vision/`, `[[vision]]` in hub.toml): open/closed/opening/closing from the garage camera's substream (ffmpeg on go2rtc's restream), with Meross as the fallback and cross-check. `/api/garage-door` adds `source` and `sensor`; the app shows Opening/Closing. Chosen and tuned in `vision-lab/` (see its FINDINGS.md). Adding a clip: record, label, `cargo vision-eval` (must pass every clip), tag a release. Checked live on the laptop with the door at rest; not yet seen moving live, and not yet on the Pi.
 - **Hub discovery**: the hub advertises `_homecommand._tcp` over mDNS and the app's Hub screen lists hubs it finds. Verified on this laptop and on the phone (2026-12-04).
 
 **Pi deploy** (`deploy/README.md`, rewritten 2026-12-10): headless and replaceable. Stock Pi OS Lite plus `deploy/pi/prepare-sd.ps1` (PowerShell), which writes the Wi-Fi and `hub.toml` onto the card for cloud-init. The Pi installs new GitHub releases itself (`deploy/pi/update.sh` on a 5-minute timer, rolling back if `/api/health` fails). Pushing a `v*` tag builds a release (`.github/workflows/release.yml`). Releases never carry `hub.toml`; `deploy/pi/push-config.ps1` sends it over SSH (`apply-config.sh` on the Pi validates it with the installed hub and rolls back if the hub doesn't start). The Pi is `hub.local`. **Status page** at `http://hub.local/` (`deploy/pi/status/server.py`, Python stdlib, port 80): installed from the card and started first on first boot, so it shows setup progress long before the hub exists, then the hub's `/api/status` and the Pi's health. Checked on a Pi 3 (2026-12-12): the card, Wi-Fi, SSH and the status page work (page up about 2 minutes after power-on). The Pi has no clock battery, so ages on the page come from the time since boot. The hub runs on the Pi (the user, 2026-12-12).
@@ -18,7 +19,7 @@ Everything runs **on this Windows laptop** on the home Wi-Fi; no Pi yet. Device 
 **Not yet:** IoT Core/remote (phases 5–6), alerts, motion detection (deliberately not built).
 
 ## Next
-Phase 1 is done apart from its monitoring (alert after N failed polls). Later, not now: biometric confirmation before opening, and the vision door state. Ask the user which phase to take next.
+Phase 1 is done apart from its monitoring (alert after N failed polls). Later, not now: biometric confirmation before opening. Ask the user which phase to take next.
 
 ## Garage door safety
 - **Claude never opens or closes the real door**, by any route: CLI, curl, the API or app taps. The user tests movement themselves by pressing the button in the app on their phone. Whenever Claude runs open/close (tests, emulator screenshots), the hub points at the fake Meross on localhost. Reading the door's state is always fine.
@@ -117,7 +118,7 @@ Build my own Google Home–style system: an Android app (I'm an experienced Andr
 - **Alerts:** FCM sent from the hub (works when the app is closed); ntfy as the interim channel.
 - An API Gateway WebSocket + Lambda + DynamoDB relay was considered. It works, but has 10-minute idle and 2-hour max connection limits and needs more code. IoT Core is preferred.
 
-## Future: vision-based door state (planned, not now)
+## Vision-based door state (first version built 2026-12-13; the original idea below)
 A "virtual sensor" driver on the hub: grab snapshots or substream frames every few seconds, crop a fixed region of interest, classify open/closed/partial (start with reference-image comparison, then a small TFLite/MobileNet model trained on my own camera), debounce, and publish `garage/vision_state`. Auto-label training data using the Meross sensor state. Use it for mismatch alerts and to confirm a close after the command. Keep it local, not cloud vision.
 
 ## Implementation plan

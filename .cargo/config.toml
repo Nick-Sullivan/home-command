@@ -1,3 +1,6 @@
 [alias]
 # `cargo hub dahua info garage` from the repo root.
 hub = "run -q -p hub --"
+# `cargo vision-eval`: scores the garage door detector on the recorded clips
+# (vision-lab/data). Optimised: a debug build takes over a minute.
+vision-eval = "run -q --release -p hub -- vision eval"

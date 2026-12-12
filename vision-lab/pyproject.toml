@@ -1,0 +1,16 @@
+[project]
+name = "vision-lab"
+version = "0.1.0"
+description = "Offline experiments: garage door state from the garage camera. Never shipped."
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2",
+    "opencv-python-headless>=4.10",
+    "matplotlib>=3.9",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100

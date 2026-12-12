@@ -1,0 +1,110 @@
+# Vision lab
+
+Offline experiments on telling the garage door's state (open / closed /
+opening / closing) from the garage camera. Python plus OpenCV, run with
+`uv`; it never ships. The method that won (`motion`, see
+[FINDINGS.md](FINDINGS.md)) is ported to the hub (`hub/src/vision/`), and
+`cargo vision-eval` scores that Rust code on the same clips. The Rust code
+is the one that ships, so it's the one to change and score.
+
+Footage goes in `vision-lab/data/<name>/` and is gitignored, because it's
+footage of the garage.
+
+## Adding a video
+
+1. Record it: `.\vision-lab\record.ps1 <name>` (below). You move the door
+   from the app.
+2. Label it: `uv run label.py <name>`, then write `data/<name>/labels.csv`
+   from the sheets (below).
+3. Score the hub's detector on every clip, from the repo root:
+   `cargo vision-eval`. It fails if any clip gets a state change wrong
+   (`cargo vision-eval <name> --dump <name>` prints that clip frame by
+   frame). If one does, change `hub/src/vision/` until every clip passes,
+   then `cargo test`.
+4. Ship it: commit, then tag a release (`git tag v0.x.y`, `git push --tags`).
+   The Pi installs it within 5 minutes.
+
+The camera's framing (`[[vision]]` in hub.toml) only needs measuring again
+if the camera is moved for good; a bump is undone by the detector.
+
+## Record
+
+From the repo root, in Windows Terminal:
+
+```powershell
+.\vision-lab\record.ps1 <name>                 # 3 minutes; Ctrl+C stops early
+.\vision-lab\record.ps1 <name> -Seconds 3600   # long idle runs
+```
+
+It records the camera's substream and main stream (video copied, every frame
+stamped with its arrival time), and reads the opener's open/closed about once
+a second into `meross.csv`. It only reads the opener; you move the door
+yourself, from the app. Start the recording, wait about 10 s, move the door,
+and let it settle for about 10 s before stopping.
+
+| name | what to do | why |
+|---|---|---|
+| `day-open-close` | daytime, no car: open fully, wait 20 s, close fully | the basic case |
+| `day-stop-halfway` | open, press again about halfway (it stops), wait, then close | partial positions, stops |
+| `night-open-close` | as the first, after dark | IR with no daylight |
+| `sun-open-close` | as the first, in strong or low sun | exposure jump, shadows |
+| `car-open-close` | as the first, with the car parked inside | lower panels hidden |
+| `person-still` | door still: walk in front of it, stand there, leave | false movement |
+| `idle-dusk` | door still for 30–60 min, spanning dusk (`-Seconds 3600`) | lighting changes, the IR switch |
+| `bump` *(optional)* | door still: nudge the camera slightly | camera movement |
+
+## Label
+
+```powershell
+cd vision-lab
+uv run label.py <name>          # contact sheets in data/<name>/sheets/
+```
+
+A frame every 0.5 s, captioned with the time since the start and what the
+opener said. `uv run explore.py <name>` draws `data/<name>/kymo.png`: a
+vertical strip through the door over time, where the door's edges and seams
+show as lines. `uv run trace.py <name>` prints a method's signal over time.
+
+## Evaluate
+
+```powershell
+uv run evaluate.py --plot                    # every method, every clip with labels.csv
+uv run evaluate.py night-open-close --method combined
+```
+
+Scores each clip against its labels: the share of frames in the right state,
+how often the state changed (vs. how often it should have), and how long each
+change took to show. `--plot` writes `data/<name>/eval_<method>.png`.
+
+Methods (in `methods.py` and `evaluate.py`):
+- `edge`: follows the door's bottom edge (the step to the brighter outside
+  below it) from frame to frame. Gives position, stops, closed (the edge
+  vanishes at the floor) and fully open (it vanishes behind the header).
+- `combined`: `edge`, plus *panel shift* (how far the door's pattern moved in
+  the last 0.5 s) to catch the start of a move, which `edge` sees late at
+  night when the edge is faint.
+- `robust`: `combined`, plus a guard that holds the state through blinded or
+  disturbed frames (lights switching, a bump; "unknown" after 3 s) and camera
+  alignment measured while the door is at rest (`align.py`).
+- `motion`: panel shift first. It starts and reverses moves, and adding it up
+  gives the travel. A move ends when the door has been still for 1.5 s. Fully
+  open means the edge is at the top and at least half the travel was made. The
+  edge is used only to catch a close from fully open, and to keep that close
+  going while panel shift is weak near the top. Meross "closed" resets the
+  travel. Uses the same guard and alignment as `robust`.
+
+Debugging: `uv run peaks.py <name> --from 2 --to 14` prints the edge
+candidates per frame; `uv run shift.py <name> --from 4 --to 12` prints the
+panel shift; `uv run align.py <name>` prints the camera offset.
+
+Labels are read from the kymograph and checked at 0.25 s on the sheets
+(`label.py --step 0.25 --from ... --to ...`) where a move starts slowly: the
+kymograph alone put the night clip's start a second late.
+
+`labels.csv` has one row per stretch, with no commas in the note:
+
+```
+start_s,end_s,state,position_pct,note
+0.0,3.4,closed,0,car inside
+3.4,20.3,opening,,
+```

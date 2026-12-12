@@ -14,5 +14,9 @@
 /config/go2rtc.streams.json
 __pycache__/
 
+# Garage footage recorded for the vision lab: personal, never committed.
+/vision-lab/data/
+/vision-lab/.venv/
+
 # What the hub makes itself when run here: its CA key and the paired phones.
 /state/

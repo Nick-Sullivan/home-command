@@ -115,6 +115,8 @@ class HttpHub implements Hub {
     final action = switch (to) {
       DoorPosition.open => 'open',
       DoorPosition.closed => 'close',
+      DoorPosition.opening ||
+      DoorPosition.closing ||
       DoorPosition.unknown => throw ArgumentError.value(to, 'to'),
     };
     final body = await _send(

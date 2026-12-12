@@ -11,3 +11,4 @@ pub mod meross;
 pub mod pairing;
 pub mod status;
 pub mod tls;
+pub mod vision;

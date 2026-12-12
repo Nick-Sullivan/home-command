@@ -59,6 +59,11 @@ enum Command {
         #[command(subcommand)]
         command: KasaCommand,
     },
+    /// The garage door seen through its camera (`[[vision]]` in hub.toml).
+    Vision {
+        #[command(subcommand)]
+        command: VisionCommand,
+    },
     /// Run the hub: watch every configured device and log events.
     Run,
     /// Let a phone pair: shows a QR code for the app to scan, then waits
@@ -80,6 +85,25 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+enum VisionCommand {
+    /// Score the detector on the recorded, labelled clips (made with
+    /// vision-lab/record.ps1). Fails if any clip gets a state change wrong.
+    Eval {
+        /// Clip names; every labelled clip if none.
+        names: Vec<String>,
+        /// Where the clips are.
+        #[arg(long, default_value = "vision-lab/data")]
+        data: PathBuf,
+        /// Print every frame's reading for this clip.
+        #[arg(long)]
+        dump: Option<String>,
+    },
+    /// Print the door's state as the camera sees it, live, until Ctrl+C.
+    /// Needs go2rtc running. Only reads.
+    Watch,
 }
 
 #[derive(Subcommand)]
@@ -155,6 +179,7 @@ async fn main() -> Result<()> {
         Command::Dahua { command } => run_dahua(&config, command).await,
         Command::Meross { command } => run_meross(&config, command).await,
         Command::Kasa { command } => run_kasa(&config, command).await,
+        Command::Vision { command } => run_vision(&config, command).await,
         Command::Run => run_hub(&config, &cli.state).await,
         Command::Pair { name } => pair(&config, &cli.state, &name).await,
         Command::Phones => list_phones(&cli.state),
@@ -177,6 +202,110 @@ fn write_go2rtc_config(config: &Config, output: &std::path::Path) -> Result<()> 
         .with_context(|| format!("writing {}", output.display()))?;
     std::io::Write::write_all(&mut file, text.as_bytes())?;
     Ok(())
+}
+
+fn vision_door(config: &Config) -> Result<&hub::config::VisionDoor> {
+    config
+        .vision
+        .first()
+        .context("no [[vision]] door in hub.toml (see config/hub.example.toml)")
+}
+
+async fn run_vision(config: &Config, command: VisionCommand) -> Result<()> {
+    let door = vision_door(config)?;
+    match command {
+        VisionCommand::Eval { names, data, dump } => {
+            let framing = door.framing();
+            tokio::task::spawn_blocking(move || eval_clips(&framing, &data, names, dump)).await?
+        }
+        VisionCommand::Watch => watch_vision(config, door).await,
+    }
+}
+
+fn eval_clips(
+    framing: &hub::vision::Framing,
+    data: &std::path::Path,
+    names: Vec<String>,
+    dump: Option<String>,
+) -> Result<()> {
+    use hub::vision::eval::{Clip, evaluate, labelled};
+    let ffmpeg = hub::vision::ffmpeg();
+    let names = if names.is_empty() {
+        labelled(data)?
+    } else {
+        names
+    };
+    if names.is_empty() {
+        bail!("no labelled clips in {}", data.display());
+    }
+    let mut failed = Vec::new();
+    for name in &names {
+        let clip = Clip::load(data, name, &ffmpeg)?;
+        let mut stdout = std::io::stdout();
+        let out: Option<&mut dyn std::io::Write> = if dump.as_deref() == Some(name.as_str()) {
+            println!("  secs state     travel     dx     dy sensor");
+            Some(&mut stdout)
+        } else {
+            None
+        };
+        let score = evaluate(&clip, &ffmpeg, framing, out)?;
+        println!("{score}");
+        if !score.passes() {
+            failed.push(name.clone());
+        }
+    }
+    if !failed.is_empty() {
+        bail!(
+            "{} of {} clips wrong: {failed:?}",
+            failed.len(),
+            names.len()
+        );
+    }
+    println!("all {} clips right", names.len());
+    Ok(())
+}
+
+/// The door's state from its camera, live, with the opener's sensor
+/// alongside (both only read).
+async fn watch_vision(config: &Config, door: &hub::config::VisionDoor) -> Result<()> {
+    use hub::events::HubEvent;
+    let meross_door = config.door(&door.door)?;
+    let bus = EventBus::new();
+    let mut printer = bus.subscribe();
+    let sensor_events = bus.subscribe();
+    tokio::spawn(meross::watch::watch(
+        meross_door.name.clone(),
+        meross_door.channel,
+        std::sync::Arc::new(MerossClient::from_config(meross_door)?),
+        bus.clone(),
+        std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default())),
+        meross::watch::WatchOptions::default(),
+    ));
+    tokio::spawn(hub::vision::watch::watch(
+        door.door.clone(),
+        hub::vision::source::restream_url(&door.camera),
+        door.framing(),
+        sensor_events,
+        bus.clone(),
+        std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default())),
+        hub::vision::watch::WatchOptions::default(),
+    ));
+    let started = std::time::Instant::now();
+    loop {
+        tokio::select! {
+            event = printer.recv() => match event {
+                Ok(HubEvent::GarageDoorCamera { state, .. }) => {
+                    println!("{:7.1}s camera: {state}", started.elapsed().as_secs_f64())
+                }
+                Ok(HubEvent::GarageDoor { state, .. }) => {
+                    println!("{:7.1}s sensor: {state}", started.elapsed().as_secs_f64())
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return Ok(()),
+            },
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+        }
+    }
 }
 
 async fn run_kasa(config: &Config, command: KasaCommand) -> Result<()> {
@@ -502,6 +631,21 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
     if let Some(door) = config.meross.first() {
         let client = std::sync::Arc::new(MerossClient::from_config(door)?);
         let status = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));
+        // The camera's watcher first, so it hears the sensor's first reading.
+        let vision = config.vision.iter().find(|v| v.door == door.name).map(|v| {
+            let vision = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));
+            info!(door = %door.name, camera = %v.camera, "watching garage door through its camera");
+            tokio::spawn(hub::vision::watch::watch(
+                door.name.clone(),
+                hub::vision::source::restream_url(&v.camera),
+                v.framing(),
+                bus.subscribe(),
+                bus.clone(),
+                vision.clone(),
+                hub::vision::watch::WatchOptions::default(),
+            ));
+            vision
+        });
         info!(door = %door.name, host = %door.host, "watching garage door");
         tokio::spawn(meross::watch::watch(
             door.name.clone(),
@@ -517,6 +661,7 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
             camera: door.camera.clone(),
             client,
             status,
+            vision,
             operate: meross::door::OperateOptions::default(),
             busy: Default::default(),
         });

@@ -23,6 +23,10 @@ pub struct Config {
     /// Kasa smart plugs, each switching a light.
     #[serde(default)]
     pub kasa: Vec<KasaPlug>,
+    /// Garage doors watched through a camera. One for now, on the Meross
+    /// door.
+    #[serde(default)]
+    pub vision: Vec<VisionDoor>,
     #[serde(default)]
     pub api: ApiConfig,
     #[serde(default)]
@@ -235,6 +239,71 @@ impl KasaPlug {
     }
 }
 
+/// A garage door watched through a camera: where the door is in that
+/// camera's picture, in substream pixels (352x288). Measured in
+/// `vision-lab/` (see its README).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VisionDoor {
+    /// The door (a `[[meross]]` name); its sensor is the cross-check.
+    pub door: String,
+    /// The camera that shows it (a camera name from `[[dahua]]`).
+    pub camera: String,
+    /// Column ranges `[x0, x1)` that see only the door.
+    pub strips: Vec<[usize; 2]>,
+    /// Rows `[y0, y1)` the door's bottom edge travels, fully open to closed.
+    pub edge_rows: [usize; 2],
+    /// Rows `[y0, y1)` of door measured for movement.
+    pub shift_rows: [usize; 2],
+    /// An edge at or above this row is the door fully open.
+    pub top: f64,
+    /// An edge lost at or below this row was the door reaching the floor.
+    pub bottom: f64,
+    /// Rows of panel travel from closed to fully open.
+    pub full_travel: f64,
+}
+
+impl VisionDoor {
+    pub fn framing(&self) -> crate::vision::Framing {
+        crate::vision::Framing {
+            strips: self.strips.iter().map(|&[a, b]| (a, b)).collect(),
+            edge_rows: (self.edge_rows[0], self.edge_rows[1]),
+            shift_rows: (self.shift_rows[0], self.shift_rows[1]),
+            top: self.top,
+            bottom: self.bottom,
+            full_travel: self.full_travel,
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        use crate::vision::frame::{H, W};
+        let range = |what: &str, [a, b]: [usize; 2], max: usize, min_len: usize| {
+            if a + min_len > b || b > max {
+                bail!(
+                    "vision {}: {what} [{a}, {b}] must be at least {min_len} wide and within 0..{max}",
+                    self.door
+                );
+            }
+            Ok(())
+        };
+        if self.strips.is_empty() {
+            bail!("vision {}: needs at least one strip", self.door);
+        }
+        for &strip in &self.strips {
+            range("strip", strip, W, 2)?;
+        }
+        range("edge_rows", self.edge_rows, H, 8)?;
+        range("shift_rows", self.shift_rows, H, 2 * 8 + 2)?;
+        if !(self.top < self.bottom && self.full_travel > 0.0) {
+            bail!(
+                "vision {}: top must be above bottom, and full_travel positive",
+                self.door
+            );
+        }
+        Ok(())
+    }
+}
+
 fn default_kasa_port() -> u16 {
     9999
 }
@@ -316,6 +385,22 @@ impl Config {
             {
                 bail!("{name}: no camera named {camera:?}; cameras: {cameras:?}");
             }
+        }
+        if config.vision.len() > 1 {
+            bail!("only one [[vision]] door is supported for now");
+        }
+        for v in &config.vision {
+            if !config.meross.iter().any(|d| d.name == v.door) {
+                bail!("vision: no [[meross]] door named {:?}", v.door);
+            }
+            if !cameras.contains(&v.camera) {
+                bail!(
+                    "vision {}: no camera named {:?}; cameras: {cameras:?}",
+                    v.door,
+                    v.camera
+                );
+            }
+            v.check()?;
         }
         // It asks for no certificate, so anything that can reach it can
         // open the garage door.
@@ -571,6 +656,54 @@ mod tests {
             err.contains("driveway_lights: no camera named \"porch\""),
             "{err}"
         );
+    }
+
+    const VISION: &str = "[[meross]]\nname = 'garage_door'\nhost = 'h'\n\
+        [[vision]]\ndoor = 'garage_door'\ncamera = 'garage'\n\
+        strips = [[70, 115], [185, 260]]\nedge_rows = [115, 245]\nshift_rows = [110, 232]\n\
+        top = 135\nbottom = 212\nfull_travel = 110\n";
+
+    #[test]
+    fn a_vision_door_gives_its_framing() {
+        let config = Config::parse(&format!("{NVR}\n{VISION}")).unwrap();
+        let f = config.vision[0].framing();
+        assert_eq!(f.strips, [(70, 115), (185, 260)]);
+        assert_eq!((f.edge_rows, f.shift_rows), ((115, 245), (110, 232)));
+        assert_eq!((f.top, f.bottom, f.full_travel), (135.0, 212.0, 110.0));
+        assert!(Config::parse(NVR).unwrap().vision.is_empty());
+    }
+
+    #[test]
+    fn bad_vision_doors_are_rejected() {
+        for (from, to, why) in [
+            (
+                "door = 'garage_door'",
+                "door = 'gate'",
+                "no [[meross]] door",
+            ),
+            ("camera = 'garage'", "camera = 'porch'", "no camera named"),
+            ("[185, 260]", "[185, 400]", "within 0..352"),
+            (
+                "edge_rows = [115, 245]",
+                "edge_rows = [115, 300]",
+                "within 0..288",
+            ),
+            (
+                "shift_rows = [110, 232]",
+                "shift_rows = [110, 115]",
+                "at least 18",
+            ),
+            ("top = 135", "top = 220", "top must be above"),
+            (
+                "full_travel = 110",
+                "full_travel = 110\nfps = 5",
+                "unknown field",
+            ),
+        ] {
+            let text = format!("{NVR}\n{}", VISION.replace(from, to));
+            let err = format!("{:#}", Config::parse(&text).unwrap_err());
+            assert!(err.contains(why), "{to}: {err}");
+        }
     }
 
     #[test]

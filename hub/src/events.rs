@@ -6,6 +6,7 @@ use tokio::sync::broadcast;
 
 use crate::dahua::events::DahuaEvent;
 use crate::meross::Position;
+use crate::vision::State as VisionState;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type")]
@@ -30,6 +31,10 @@ pub enum HubEvent {
     /// The garage door was seen open or closed (on change only).
     #[serde(rename = "garage_door.state")]
     GarageDoor { door: String, state: Position },
+    /// The garage door as its camera sees it (on change only): open,
+    /// closed, opening, closing, or unknown (blinded, or no frames).
+    #[serde(rename = "garage_door.camera")]
+    GarageDoorCamera { door: String, state: VisionState },
     /// A light was seen on or off (on change only, whoever switched it).
     #[serde(rename = "light.state")]
     Light { light: String, on: bool },

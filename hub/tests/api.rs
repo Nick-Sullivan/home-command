@@ -173,9 +173,19 @@ use hub::api::{GarageDoor, GarageDoorView};
 use hub::meross::MerossClient;
 use hub::meross::door::OperateOptions;
 use hub::meross::watch::{DoorStatus, WatchOptions, watch};
+use hub::vision::State;
+use hub::vision::watch::VisionStatus;
 
 /// The hub API with a garage door on `fake`, its watcher running.
 async fn hub_with_door(fake_url: &str) -> String {
+    hub_with_door_and_camera(fake_url, None).await
+}
+
+/// The same, with the door also watched through a camera.
+async fn hub_with_door_and_camera(
+    fake_url: &str,
+    vision: Option<Arc<tokio::sync::watch::Sender<VisionStatus>>>,
+) -> String {
     let client = Arc::new(MerossClient::new(
         fake_url,
         TEST_KEY,
@@ -201,6 +211,7 @@ async fn hub_with_door(fake_url: &str) -> String {
         camera: Some("garage".into()),
         client,
         status,
+        vision,
         operate: OperateOptions {
             poll_every: Duration::from_millis(30),
             margin: Duration::from_millis(200),
@@ -248,10 +259,38 @@ async fn garage_door_state_comes_from_the_watcher() {
         GarageDoorView {
             name: "garage_door".into(),
             state: "closed".into(),
+            source: "sensor".into(),
+            sensor: "closed".into(),
             online: true,
             camera: Some("garage".into()),
         }
     );
+}
+
+#[tokio::test]
+async fn the_camera_gives_the_state_while_it_sees_the_door() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let seen = |state, ago: u64| VisionStatus {
+        state,
+        travel: 40.0,
+        seen: std::time::Instant::now().checked_sub(Duration::from_secs(ago)),
+    };
+    let vision = Arc::new(tokio::sync::watch::Sender::new(VisionStatus::default()));
+    let hub = hub_with_door_and_camera(&fake.url, Some(vision.clone())).await;
+    door_known(&hub).await; // the sensor has been read
+    vision.send_replace(seen(State::Opening, 0));
+    let v = door_view(&hub).await;
+    // The sensor only knows closed; the camera sees the door going up.
+    assert_eq!(
+        (v.state.as_str(), v.source.as_str(), v.sensor.as_str()),
+        ("opening", "camera", "closed")
+    );
+    // A camera gone quiet, or blinded, falls back to the sensor.
+    vision.send_replace(seen(State::Opening, 10));
+    let v = door_view(&hub).await;
+    assert_eq!((v.state.as_str(), v.source.as_str()), ("closed", "sensor"));
+    vision.send_replace(seen(State::Unknown, 0));
+    assert_eq!(door_view(&hub).await.source, "sensor");
 }
 
 #[tokio::test]

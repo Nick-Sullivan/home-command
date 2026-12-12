@@ -661,6 +661,34 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('a move the camera sees shows, and polls quicker till done', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved);
+      final hub = _hub('192.168.1.10:8080')..door = door(DoorPosition.closing);
+      await tester.tap(_homeTile('garage-door'));
+      // Not pumpAndSettle: the button's spinner never settles.
+      await _openTransition(tester);
+      expect(stateText(tester), 'Closing');
+      expect(buttonText(tester), 'Closing…');
+      expect(buttonEnabled(tester), isFalse);
+
+      hub.door = door(DoorPosition.closed);
+      // Within the quick poll, not the usual 3 s.
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(stateText(tester), 'Closed');
+      expect(buttonText(tester), 'Open');
+      expect(buttonEnabled(tester), isTrue);
+
+      hub.door = door(DoorPosition.opening);
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(stateText(tester), 'Closed', reason: 'at rest: the usual 3 s');
+      await tester.pump(const Duration(seconds: 2));
+      expect(stateText(tester), 'Opening');
+      expect(buttonText(tester), 'Opening…');
+      await leave(tester);
+    });
+
     testWidgets('a move that fails says why and sends nothing more', (
       tester,
     ) async {

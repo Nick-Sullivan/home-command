@@ -39,9 +39,18 @@ class Camera {
   String toString() => 'Camera($name, live: $live)';
 }
 
-/// Where the garage door is. The opener's sensor only knows closed or not,
-/// so a moving door reads as open.
-enum DoorPosition { open, closed, unknown }
+/// Where the garage door is. Opening and closing come from the door's
+/// camera; when the hub has only the opener's sensor (which knows closed or
+/// not), a moving door reads as open.
+enum DoorPosition {
+  open,
+  closed,
+  opening,
+  closing,
+  unknown;
+
+  bool get moving => this == opening || this == closing;
+}
 
 /// The garage door, as the hub last saw it.
 class GarageDoor {
@@ -72,6 +81,8 @@ class GarageDoor {
         position: switch (state) {
           'open' => DoorPosition.open,
           'closed' => DoorPosition.closed,
+          'opening' => DoorPosition.opening,
+          'closing' => DoorPosition.closing,
           _ => DoorPosition.unknown,
         },
         online: online,

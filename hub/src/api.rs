@@ -15,8 +15,11 @@
 //! - `POST /api/cameras/{name}/webrtc` with `{"type":"offer","sdp":...}`
 //!   → go2rtc's `{"type":"answer","sdp":...}`. go2rtc puts its ICE
 //!   candidates in the answer, so one round trip is the whole handshake.
-//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"unknown", "online": true, "camera": "garage"}`
-//!   (`camera` is the camera that shows the door, or null)
+//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"opening"|"closing"|"unknown", "source": "camera"|"sensor", "sensor": "open"|"closed"|"unknown", "online": true, "camera": "garage"}`
+//!   (`state` is the camera's view while it has one, otherwise the
+//!   opener's sensor, which only knows open or closed; `source` says which.
+//!   `sensor` is the sensor's own reading, `online` whether the opener
+//!   answers. `camera` is the camera that shows the door, or null)
 //! - `POST /api/garage-door` with `{"action":"open"|"close"}` → the same
 //!   shape once the door gets there (one command, never resent). 409 if a
 //!   command is already running, 504 if the door didn't get there in its
@@ -57,6 +60,7 @@ use crate::meross::watch::DoorStatus;
 use crate::pairing::{PairError, PairRequest, Pairing};
 use crate::status::{DeviceBoard, Reachability, VERSION};
 use crate::tls::{Peer, TlsListener};
+use crate::vision::watch::VisionStatus;
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -115,6 +119,8 @@ pub struct GarageDoor {
     pub client: Arc<MerossClient>,
     /// Shared with the door's watcher, which keeps it current.
     pub status: Arc<watch::Sender<DoorStatus>>,
+    /// The door as its camera sees it, if it's watched through one.
+    pub vision: Option<Arc<watch::Sender<VisionStatus>>>,
     pub operate: OperateOptions,
     /// Held while a command runs, so two taps can't send two pulses.
     pub busy: tokio::sync::Mutex<()>,
@@ -239,17 +245,36 @@ async fn switch_light(
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GarageDoorView {
     pub name: String,
-    /// `open`, `closed` or `unknown`.
+    /// `open`, `closed`, `opening`, `closing` or `unknown`.
     pub state: String,
+    /// Where `state` came from: `camera`, or `sensor` (the opener's).
+    pub source: String,
+    /// The opener's sensor: `open`, `closed` or `unknown`.
+    pub sensor: String,
+    /// Whether the opener answers.
     pub online: bool,
     /// The camera that shows the door, if one is set.
     pub camera: Option<String>,
 }
 
+/// The camera's view counts while its last frame is this recent.
+const CAMERA_FRESH: Duration = Duration::from_secs(3);
+
 fn view(door: &GarageDoor, status: DoorStatus) -> GarageDoorView {
+    let sensor = status.position.map_or("unknown".into(), |p| p.to_string());
+    let camera = door
+        .vision
+        .as_ref()
+        .and_then(|v| v.borrow().trusted(CAMERA_FRESH));
+    let (state, source) = match camera {
+        Some(state) => (state.to_string(), "camera"),
+        None => (sensor.clone(), "sensor"),
+    };
     GarageDoorView {
         name: door.name.clone(),
-        state: status.position.map_or("unknown".into(), |p| p.to_string()),
+        state,
+        source: source.into(),
+        sensor,
         online: status.online,
         camera: door.camera.clone(),
     }

@@ -321,8 +321,9 @@ use hub::api::{Light, LightView};
 use hub::kasa::KasaClient;
 use hub::kasa::watch::{LightStatus, WatchOptions as LightWatchOptions};
 
-/// The hub API with one light on `fake`, its watcher running.
-async fn hub_with_light(fake_addr: &str) -> String {
+/// The hub API with one light on `fake`, its watcher running, linked to
+/// `camera`.
+async fn hub_with_light(fake_addr: &str, camera: Option<&str>) -> String {
     let client = Arc::new(KasaClient::new(fake_addr, Duration::from_millis(500)));
     let status = Arc::new(tokio::sync::watch::Sender::new(LightStatus::default()));
     tokio::spawn(hub::kasa::watch::watch(
@@ -339,6 +340,7 @@ async fn hub_with_light(fake_addr: &str) -> String {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let state = ApiState::new(vec![], nowhere().await).with_light(Light {
         name: "driveway_lights".into(),
+        camera: camera.map(String::from),
         client,
         status,
     });
@@ -371,21 +373,35 @@ fn switch(hub: &str, name: &str, body: Value) -> reqwest::RequestBuilder {
 #[tokio::test]
 async fn lights_are_listed_with_state_from_the_watcher() {
     let fake = fake_kasa::start(false, fake_kasa::Behaviour::Switches).await;
-    let hub = hub_with_light(&fake.addr).await;
+    let hub = hub_with_light(&fake.addr, Some("front")).await;
     assert_eq!(
         lights_known(&hub).await,
         [LightView {
             name: "driveway_lights".into(),
             on: Some(false),
             online: true,
+            camera: Some("front".into()),
         }]
     );
 }
 
 #[tokio::test]
+async fn a_light_without_a_camera_says_null() {
+    let fake = fake_kasa::start(false, fake_kasa::Behaviour::Switches).await;
+    let hub = hub_with_light(&fake.addr, None).await;
+    let lights: Value = reqwest::get(format!("{hub}/api/lights"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(lights[0]["camera"], Value::Null);
+}
+
+#[tokio::test]
 async fn switching_a_light_returns_it_switched() {
     let fake = fake_kasa::start(false, fake_kasa::Behaviour::Switches).await;
-    let hub = hub_with_light(&fake.addr).await;
+    let hub = hub_with_light(&fake.addr, None).await;
     let resp = switch(&hub, "driveway_lights", json!({ "on": true }))
         .send()
         .await
@@ -400,7 +416,7 @@ async fn switching_a_light_returns_it_switched() {
 #[tokio::test]
 async fn light_errors_are_404_400_and_502() {
     let fake = fake_kasa::start(false, fake_kasa::Behaviour::Stuck).await;
-    let hub = hub_with_light(&fake.addr).await;
+    let hub = hub_with_light(&fake.addr, None).await;
     let status = |name: &'static str, body: Value| {
         let hub = hub.clone();
         async move { switch(&hub, name, body).send().await.unwrap().status() }

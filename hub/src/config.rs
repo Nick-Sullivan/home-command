@@ -219,6 +219,9 @@ pub struct KasaPlug {
     pub host: String,
     #[serde(default = "default_kasa_port")]
     pub port: u16,
+    /// The camera that shows what this light lights (a camera name from
+    /// `[[dahua]]`). The app shows it on the Lights screen.
+    pub camera: Option<String>,
 }
 
 impl KasaPlug {
@@ -297,14 +300,16 @@ impl Config {
             bail!("only one [[meross]] garage door is supported for now");
         }
         let cameras = config.camera_names();
-        for door in &config.meross {
-            if let Some(camera) = &door.camera
+        let linked = config
+            .meross
+            .iter()
+            .map(|d| (&d.name, &d.camera))
+            .chain(config.kasa.iter().map(|p| (&p.name, &p.camera)));
+        for (name, camera) in linked {
+            if let Some(camera) = camera
                 && !cameras.contains(camera)
             {
-                bail!(
-                    "{}: no camera named {camera:?}; cameras: {cameras:?}",
-                    door.name
-                );
+                bail!("{name}: no camera named {camera:?}; cameras: {cameras:?}");
             }
         }
         Ok(config)
@@ -521,6 +526,22 @@ mod tests {
         assert_eq!(config.meross[0].camera.as_deref(), Some("garage"));
         let err = format!("{:#}", door("porch").unwrap_err());
         assert!(err.contains("no camera named \"porch\""), "{err}");
+    }
+
+    #[test]
+    fn a_light_names_one_of_the_cameras() {
+        let light = |camera: &str| {
+            Config::parse(&format!(
+                "{NVR}\n[[kasa]]\nname = 'driveway_lights'\nhost = 'h'\ncamera = '{camera}'"
+            ))
+        };
+        let config = light("driveway").unwrap();
+        assert_eq!(config.kasa[0].camera.as_deref(), Some("driveway"));
+        let err = format!("{:#}", light("porch").unwrap_err());
+        assert!(
+            err.contains("driveway_lights: no camera named \"porch\""),
+            "{err}"
+        );
     }
 
     #[test]

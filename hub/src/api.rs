@@ -13,8 +13,9 @@
 //!   command is already running, 504 if the door didn't get there in its
 //!   travel time, 502 if the opener is unreachable. 404 if no door is
 //!   configured.
-//! - `GET  /api/lights`               → `[{"name": "driveway_lights", "on": true|false|null, "online": true}, ...]`
-//!   (`on` is null until the plug has been read)
+//! - `GET  /api/lights`               → `[{"name": "driveway_lights", "on": true|false|null, "online": true, "camera": "front"}, ...]`
+//!   (`on` is null until the plug has been read; `camera` is the camera
+//!   that shows what the light lights, or null)
 //! - `POST /api/lights/{name}` with `{"on": true|false}` → that light, once
 //!   the plug reads back switched. 404 for an unknown light, 502 if the plug
 //!   is unreachable or didn't switch.
@@ -86,6 +87,8 @@ impl Default for StatusSource {
 /// A light on a Kasa plug, as the API drives it.
 pub struct Light {
     pub name: String,
+    /// The camera that shows what the light lights, for the app.
+    pub camera: Option<String>,
     pub client: Arc<KasaClient>,
     /// Shared with the plug's watcher, which keeps it current.
     pub status: Arc<watch::Sender<LightStatus>>,
@@ -168,6 +171,8 @@ pub struct LightView {
     /// `None` until the plug has been read.
     pub on: Option<bool>,
     pub online: bool,
+    /// The camera that shows what the light lights, if one is set.
+    pub camera: Option<String>,
 }
 
 fn light_view(light: &Light) -> LightView {
@@ -176,6 +181,7 @@ fn light_view(light: &Light) -> LightView {
         name: light.name.clone(),
         on: status.on,
         online: status.online,
+        camera: light.camera.clone(),
     }
 }
 

@@ -63,7 +63,8 @@ class HomeScreen extends StatelessWidget {
             key: const ValueKey(('home', 'lights')),
             icon: Icons.lightbulb_outline,
             label: 'Lights',
-            onTap: () => _push(context, LightsScreen(hub: hub)),
+            onTap: () =>
+                _push(context, LightsScreen(hub: hub, playerFor: playerFor)),
           ),
         ],
       ),

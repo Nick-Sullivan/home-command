@@ -25,20 +25,24 @@ When the page says **All OK**, the app finds the Pi under the name **hub**.
 Stop the hub and go2rtc on your laptop, if they're running, so the app finds
 only the Pi.
 
-To change the Wi-Fi or `hub.toml`, repeat these steps with the card.
+## Change hub.toml
+
+After editing `config/hub.toml`, send it to the Pi:
+
+```powershell
+.\deploy\pi\push-config.ps1
+```
+
+The Pi checks the hub can read it, restarts the hub with it, and puts the
+old one back if the hub doesn't start. A setting the Pi's hub doesn't know
+yet (from a newer version) is refused: release that version first.
+
+To change the Wi-Fi, set the card up again from step 1.
 
 ## Release a new version
 
-```powershell
-git tag v0.3.0
-git push origin v0.3.0
-```
-
-The Pi installs it within about 10 minutes. If the new version doesn't start,
-the Pi goes back to the old one.
-
-The first time you set up a Pi, push a tag like this, or the Pi has nothing
-to install.
+See [Release](../README.md#release) in the main README. The first time you
+set up a Pi, push a tag, or the Pi has nothing to install.
 
 ## If something's wrong
 

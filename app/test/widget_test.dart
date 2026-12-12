@@ -93,7 +93,8 @@ class _FakeHub implements Hub {
   Future<Light> switchLight(String name, {required bool on}) async {
     switches.add((name, on));
     if (switchError case final error?) throw HubException(error);
-    final light = Light(name: name, on: on, online: true);
+    final camera = lightList.where((l) => l.name == name).firstOrNull?.camera;
+    final light = Light(name: name, on: on, online: true, camera: camera);
     lightList = [for (final l in lightList) l.name == name ? light : l];
     return light;
   }
@@ -322,7 +323,49 @@ void main() {
       expect(tile(tester, 'driveway_lights').value, isFalse);
       expect(tile(tester, 'driveway_lights').onChanged, isNotNull);
       expect(find.text('Not responding'), findsNothing);
+      // No camera linked: no video.
+      expect(find.byKey(const ValueKey(('lights', 'camera'))), findsNothing);
+      expect(_players, isEmpty);
       await leave(tester);
+    });
+
+    testWidgets('the lights\' camera plays above them, and stops on leaving', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved);
+      _hubAt('192.168.1.10:8080').lightList = const [
+        Light(
+          name: 'driveway_lights',
+          on: false,
+          online: true,
+          camera: 'front',
+        ),
+      ];
+      await tester.tap(_homeTile('lights'));
+      // Not pumpAndSettle: the connecting spinner never settles.
+      await _openTransition(tester);
+
+      final player = _players.single;
+      expect(player.camera, 'front');
+      expect(player.starts, 1);
+      final video = find.byKey(const ValueKey(('lights', 'camera')));
+      expect(video, findsOneWidget);
+      // Video on top, then the switches.
+      expect(
+        tester.getRect(video).bottom,
+        lessThanOrEqualTo(tester.getRect(light('driveway_lights')).top),
+      );
+
+      // Switching keeps the same video playing.
+      await tester.tap(light('driveway_lights'));
+      await tester.pump();
+      await tester.pump();
+      expect(tile(tester, 'driveway_lights').value, isTrue);
+      expect(_players, hasLength(1));
+
+      player.set(StreamState.playing);
+      await leave(tester);
+      expect(player.disposed, isTrue);
     });
 
     testWidgets('switching one on asks the hub and shows it on', (

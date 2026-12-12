@@ -114,11 +114,11 @@ class Sections(unittest.TestCase):
             {"step": "release", "state": "failed", "detail": "no release on GitHub yet", "at": 160},
         ))
         section = s.setup_section(steps, now=200)
-        values = {r["label"]: (r["value"], r["level"]) for r in section["rows"]}
-        self.assertEqual(values["Read the SD card"], ("done (1 min ago)", s.OK))
+        values = {r["label"]: (r["value"], r.get("when"), r["level"]) for r in section["rows"]}
+        self.assertEqual(values["Read the SD card"], ("done", "1 min ago", s.OK))
         self.assertEqual(values["Find a release on GitHub"],
-                         ("no release on GitHub yet (40s ago)", s.BAD))
-        self.assertEqual(values["Start the hub"], ("waiting", s.INFO))
+                         ("no release on GitHub yet", "40s ago", s.BAD))
+        self.assertEqual(values["Start the hub"], ("waiting", None, s.INFO))
 
         done = s.parse_progress(progress({"step": "start", "state": "ok", "at": 300}))
         self.assertIsNone(s.setup_section(done, now=400))
@@ -129,17 +129,17 @@ class Sections(unittest.TestCase):
             {"step": "card", "state": "ok", "at": 1796962518, "boot": "b1", "up": 37.2},
             {"step": "release", "state": "ok", "at": 1796962566, "boot": "b0", "up": 85.0},
         ))
-        rows = {r["label"]: r["value"] for r in
+        rows = {r["label"]: (r["value"], r.get("when")) for r in
                 s.setup_section(steps, PI_NOW, boot="b1", uptime=PI_UPTIME)["rows"]}
-        self.assertEqual(rows["Read the SD card"], "done (3 min ago)")
+        self.assertEqual(rows["Read the SD card"], ("done", "3 min ago"))
         # From an earlier boot: only the wall clock is left.
-        self.assertEqual(rows["Find a release on GitHub"], "done (18 h ago)")
+        self.assertEqual(rows["Find a release on GitHub"], ("done", "18 h ago"))
 
     def test_updater_age_uses_time_since_boot(self):
         units = s.parse_systemctl_show(SYSTEMCTL_PI)
-        rows = {r["label"]: r["value"] for r in
+        rows = {r["label"]: (r["value"], r.get("when")) for r in
                 s.hub_section(units, "v0.1.0", [], PI_NOW, setting_up=False, uptime=PI_UPTIME)["rows"]}
-        self.assertEqual(rows["Updater"], "last run OK, 2 min ago")
+        self.assertEqual(rows["Updater"], ("last run OK", "2 min ago"))
 
     def test_while_setting_up_the_updater_row_is_left_to_setup(self):
         units = s.parse_systemctl_show(SYSTEMCTL_PI)
@@ -167,7 +167,7 @@ class Sections(unittest.TestCase):
         }
         rows = {r["label"]: (r["value"], r["level"])
                 for r in s.devices_section(status, now=100, setting_up=False)["rows"]}
-        self.assertEqual(rows["nvr"], ("offline 1 min ago: timed out", s.BAD))
+        self.assertEqual(rows["nvr"], ("offline: timed out", s.BAD))
         self.assertEqual(rows["plug"], ("not heard from yet", s.INFO))
         self.assertEqual(rows["Camera front"], ("live", s.OK))
         self.assertEqual(rows["Camera shed"], ("not streamed", s.INFO))
@@ -182,7 +182,7 @@ class Sections(unittest.TestCase):
         self.assertEqual(rows["Version"], ("v0.1.0", s.OK))
         self.assertEqual(rows["Hub service"], ("active", s.OK))
         self.assertEqual(rows["go2rtc service"], ("failed", s.BAD))
-        self.assertEqual(rows["Updater"], ("last run OK, 1 min ago", s.OK))
+        self.assertEqual(rows["Updater"], ("last run OK", s.OK))
         self.assertEqual(rows["Rolled back"], ("v0.0.9", s.WARN))
 
     def test_before_install_services_are_not_problems(self):
@@ -200,6 +200,11 @@ class Page(unittest.TestCase):
         self.assertIn("&lt;script&gt;", page)
         self.assertIn("a&amp;b", page)
         self.assertNotIn("<script>", page)
+
+    def test_the_time_goes_under_the_value(self):
+        page = s.render(self.data("ok", [s.row("Read the SD card", "done", s.OK, "11 min ago")]))
+        self.assertIn("done<small>11 min ago</small></span>", page)
+        self.assertNotIn("<small>", s.render(self.data("ok", [s.row("Version", "v0.1.0", s.OK)])))
 
     def test_problems_are_listed_and_refresh_follows_setup(self):
         page = s.render(self.data("attention", [s.row("nvr", "offline", s.BAD)]))

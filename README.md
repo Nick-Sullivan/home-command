@@ -69,4 +69,26 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The tests run offline. Parsers are tested against recorded camera traffic in
-`hub/tests/fixtures/`. 
+`hub/tests/fixtures/`.
+
+## Release
+
+Commit and push, then tag a new version and push the tag:
+
+```powershell
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+GitHub Actions runs the checks and builds the Pi release (about 2 minutes).
+The Pi installs it within 5 minutes after that, and
+[http://hub.local/](http://hub.local/) shows the new version. If the new hub
+doesn't start, the Pi goes back to the old one and never tries that tag again.
+
+- Each release needs a new, higher tag; pushing an old one again does nothing.
+- A tag with a hyphen, like `v0.2.0-test`, is a prerelease: it builds, but the
+  Pi ignores it.
+
+A release never carries `hub.toml` (it holds passwords). After changing it,
+run `.\deploy\pi\push-config.ps1`; release first if the change uses a setting
+that's new in this version.

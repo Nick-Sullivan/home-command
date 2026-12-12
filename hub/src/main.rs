@@ -501,6 +501,7 @@ async fn run_hub(config: &Config) -> Result<()> {
         ));
         state = state.with_light(hub::api::Light {
             name: plug.name.clone(),
+            camera: plug.camera.clone(),
             client,
             status,
         });

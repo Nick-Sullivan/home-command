@@ -1,24 +1,52 @@
 import 'package:flutter/material.dart';
 
 import '../hub/hub.dart';
+import '../video/stream_player.dart';
+import '../video/stream_view.dart';
 import 'lights_controller.dart';
 
-/// The hub's lights, each with a switch.
+/// The hub's lights, each with a switch, under the camera that shows what
+/// they light (if the hub links one).
 class LightsScreen extends StatefulWidget {
-  const LightsScreen({super.key, required this.hub});
+  const LightsScreen({super.key, required this.hub, required this.playerFor});
 
   final Hub hub;
+  final StreamPlayerFactory playerFor;
 
   @override
   State<LightsScreen> createState() => _LightsScreenState();
 }
 
 class _LightsScreenState extends State<LightsScreen> {
-  late final _controller = LightsController(widget.hub)..start();
+  late final _controller = LightsController(widget.hub);
+
+  /// The lights' camera, started once the hub says which it is. Only the
+  /// first light's camera plays: a second video would need scrolling.
+  StreamPlayer? _player;
+
+  @override
+  void initState() {
+    super.initState();
+    // Added before the builder's listener, so the player exists by the
+    // time the body rebuilds.
+    _controller.addListener(_startVideo);
+    _controller.start();
+  }
+
+  void _startVideo() {
+    if (_player != null) return;
+    final camera = _controller.lights
+        ?.map((l) => l.camera)
+        .whereType<String>()
+        .firstOrNull;
+    if (camera == null) return;
+    _player = widget.playerFor(widget.hub, camera)..start();
+  }
 
   @override
   void dispose() {
     _controller.dispose();
+    _player?.dispose();
     super.dispose();
   }
 
@@ -66,7 +94,7 @@ class _LightsScreenState extends State<LightsScreen> {
         ),
       );
     }
-    return ListView(
+    final list = ListView(
       children: [
         // Polling failed: the switches below are as last seen.
         if (error != null)
@@ -79,6 +107,18 @@ class _LightsScreenState extends State<LightsScreen> {
             title: Text(error),
           ),
         for (final light in lights) _tile(light, hubUp: error == null),
+      ],
+    );
+    final player = _player;
+    if (player == null) return list;
+    return Column(
+      children: [
+        AspectRatio(
+          key: const ValueKey(('lights', 'camera')),
+          aspectRatio: 16 / 9,
+          child: StreamView(player: player),
+        ),
+        Expanded(child: list),
       ],
     );
   }

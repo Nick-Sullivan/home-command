@@ -43,8 +43,12 @@ STEPS = [
 ]
 
 
-def row(label, value, level=INFO):
-    return {"label": label, "value": str(value), "level": level}
+def row(label, value, level=INFO, when=None):
+    """A row; `when` ("3 min ago") shows in small text under the value."""
+    r = {"label": label, "value": str(value), "level": level}
+    if when:
+        r["when"] = when
+    return r
 
 
 def safe(label, fn):
@@ -191,11 +195,11 @@ def setup_section(progress, now, boot=None, uptime=None):
         when = ago(age(entry, now, boot, uptime))
         state = entry.get("state")
         if state == "ok":
-            rows.append(row(label, f"done{': ' + detail if detail else ''} ({when})", OK))
+            rows.append(row(label, f"done{': ' + detail if detail else ''}", OK, when))
         elif state == "failed":
-            rows.append(row(label, f"{detail or 'failed'} ({when})", BAD))
+            rows.append(row(label, detail or "failed", BAD, when))
         else:
-            rows.append(row(label, f"{detail or 'working'}… ({when})", INFO))
+            rows.append(row(label, f"{detail or 'working'}…", INFO, when))
     return {"title": "Setup", "rows": rows}
 
 
@@ -217,16 +221,15 @@ def hub_section(units, current, bad_tags, now, setting_up, uptime=None):
         mono = updater.get("ExecMainExitTimestampMonotonic", "")
         if uptime is not None and mono.isdigit() and int(mono) > 0:
             # Since boot, as wall-clock times can jump (no clock battery).
-            when = f", {ago(max(0, int(uptime - int(mono) / 1e6)))}"
+            when = ago(max(0, int(uptime - int(mono) / 1e6)))
         else:
-            when = f", {ago(now - int(exited))}" if exited.isdigit() else ""
+            when = ago(now - int(exited)) if exited.isdigit() else None
         if not when:
             rows.append(row("Updater", "not run yet", INFO))
         elif updater.get("Result") == "success":
-            rows.append(row("Updater", f"last run OK{when}", OK))
+            rows.append(row("Updater", "last run OK", OK, when))
         else:
-            level = INFO if setting_up else WARN
-            rows.append(row("Updater", f"last run failed{when}", level))
+            rows.append(row("Updater", "last run failed", WARN, when))
     if bad_tags:
         rows.append(row("Rolled back", ", ".join(bad_tags), WARN))
     return {"title": "Hub", "rows": rows}
@@ -247,9 +250,9 @@ def devices_section(status, now, setting_up):
         elif d["online"]:
             rows.append(row(d["name"], "online", OK))
         else:
-            since = f" {ago(now - d['since'])}" if d.get("since") else ""
+            since = ago(now - d["since"]) if d.get("since") else None
             reason = f": {d['reason']}" if d.get("reason") else ""
-            rows.append(row(d["name"], f"offline{since}{reason}", BAD))
+            rows.append(row(d["name"], f"offline{reason}", BAD, since))
     video = {
         "live": ("live", OK),
         "not_live": ("not live", WARN),
@@ -392,6 +395,7 @@ color:var(--muted);margin:0 0 8px}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
 .row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-top:1px solid var(--line)}
 .row:first-of-type{border-top:0}.label{color:var(--muted)}.value{text-align:right}
+.value small{display:block;font-size:12px;color:var(--muted)}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.info{color:var(--text)}
 .attention{border-left:4px solid var(--bad);margin-bottom:12px}
 .attention.warn{border-left-color:var(--warn)}.attention ul{margin:0;padding-left:18px}
@@ -443,7 +447,9 @@ def render(data):
     out.append("<div class='grid'>")
     for s in data["sections"]:
         rows = "".join(f"<div class='row'><span class='label'>{esc(r['label'])}</span>"
-                       f"<span class='value {r['level']}'>{esc(r['value'])}</span></div>"
+                       f"<span class='value {r['level']}'>{esc(r['value'])}"
+                       + (f"<small>{esc(r['when'])}</small>" if r.get("when") else "")
+                       + "</span></div>"
                        for r in s["rows"])
         out.append(f"<section class='panel'><h2>{esc(s['title'])}</h2>{rows}</section>")
     checked = time.strftime("%H:%M:%S", time.localtime(data["checked_at"]))

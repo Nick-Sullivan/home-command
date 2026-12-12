@@ -102,7 +102,12 @@ class GarageDoor {
 
 /// A light on a smart plug, as the hub last saw it.
 class Light {
-  const Light({required this.name, required this.on, required this.online});
+  const Light({
+    required this.name,
+    required this.on,
+    required this.online,
+    this.camera,
+  });
 
   /// The hub's name for it, e.g. `driveway_lights`.
   final String name;
@@ -112,6 +117,9 @@ class Light {
 
   /// Whether the hub can reach the plug right now.
   final bool online;
+
+  /// The camera that shows what the light lights, if the hub links one.
+  final String? camera;
 
   String get title => titleFromName(name);
 
@@ -124,6 +132,10 @@ class Light {
           _ => null,
         },
         online: online,
+        camera: switch (json['camera']) {
+          final String camera => camera,
+          _ => null,
+        },
       );
     }
     return null;
@@ -134,13 +146,15 @@ class Light {
       other is Light &&
       other.name == name &&
       other.on == on &&
-      other.online == online;
+      other.online == online &&
+      other.camera == camera;
 
   @override
-  int get hashCode => Object.hash(name, on, online);
+  int get hashCode => Object.hash(name, on, online, camera);
 
   @override
-  String toString() => 'Light($name, on: $on, online: $online)';
+  String toString() =>
+      'Light($name, on: $on, online: $online, camera: $camera)';
 }
 
 /// One side of a WebRTC handshake.

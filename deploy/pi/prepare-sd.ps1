@@ -206,5 +206,14 @@ foreach ($f in 'firstboot.sh', 'update.sh', 'homecommand-update.service',
 Copy-Item (Join-Path $PSScriptRoot 'status\server.py') "$dest\status.py"
 Copy-Item $hubToml $dest
 
+# The new card gives the Pi new SSH keys; forget the old ones, or ssh (and
+# push-config.ps1) refuses to connect, warning that the key changed.
+$knownHosts = Join-Path $SshDir 'known_hosts'
+if ((Test-Path $knownHosts) -and (Get-Command ssh-keygen -ErrorAction SilentlyContinue) -and
+    (Select-String -Quiet -SimpleMatch 'hub.local' $knownHosts)) {
+    & ssh-keygen -q -R hub.local -f $knownHosts | Out-Null
+    Write-Host 'SSH: forgot the old Pi''s key for hub.local (this card makes a new one)'
+}
+
 Write-Host 'Card ready. Eject it, put it in the Pi and power it on.'
 Write-Host 'About a minute after it joins the Wi-Fi, http://hub.local/ shows its setup.'

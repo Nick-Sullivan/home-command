@@ -40,6 +40,7 @@ camera = "garage"        # shown on the door's screen in the app
 name = "driveway_lights"
 host = "192.168.1.40"     # give it a DHCP reservation
 # port = 9999
+# camera = "front"         # shown on the app's Lights screen
 
 # The app API (`cargo hub run`). These are the defaults.
 # [api]

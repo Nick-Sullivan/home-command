@@ -294,6 +294,12 @@ void main() {
         '{"name":"garage_door","state":"closing","source":"camera",'
         '"sensor":"open","online":true}';
     expect((await hub.garageDoor()).position, DoorPosition.closing);
+    expect((await hub.garageDoor()).sensor, DoorPosition.open);
+    expect((await hub.garageDoor()).seenByCamera, isNull);
+    reply =
+        '{"name":"garage_door","state":"open","source":"sensor",'
+        '"sensor":"open","camera_state":"unknown","online":true}';
+    expect((await hub.garageDoor()).seenByCamera, DoorPosition.unknown);
     reply = '{"name":"garage_door","state":"opening","online":true}';
     expect((await hub.garageDoor()).position, DoorPosition.opening);
     reply = '{"name":"garage_door","state":"sideways","online":true}';

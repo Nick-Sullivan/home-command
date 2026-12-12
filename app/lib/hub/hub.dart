@@ -59,9 +59,13 @@ class GarageDoor {
     required this.position,
     required this.online,
     this.camera,
+    this.sensor,
+    this.seenByCamera,
   });
 
   final String name;
+
+  /// The camera's reading while it has a picture, otherwise the sensor's.
   final DoorPosition position;
 
   /// Whether the hub can reach the opener right now.
@@ -69,6 +73,21 @@ class GarageDoor {
 
   /// The camera that shows the door, if the hub links one.
   final String? camera;
+
+  /// The opener's sensor on its own, if the hub says.
+  final DoorPosition? sensor;
+
+  /// The door's camera on its own ([DoorPosition.unknown] while it has no
+  /// picture); `null` if no camera watches the door.
+  final DoorPosition? seenByCamera;
+
+  static DoorPosition _position(String state) => switch (state) {
+    'open' => DoorPosition.open,
+    'closed' => DoorPosition.closed,
+    'opening' => DoorPosition.opening,
+    'closing' => DoorPosition.closing,
+    _ => DoorPosition.unknown,
+  };
 
   static GarageDoor? fromJson(Object? json) {
     if (json case {
@@ -78,16 +97,18 @@ class GarageDoor {
     }) {
       return GarageDoor(
         name: name,
-        position: switch (state) {
-          'open' => DoorPosition.open,
-          'closed' => DoorPosition.closed,
-          'opening' => DoorPosition.opening,
-          'closing' => DoorPosition.closing,
-          _ => DoorPosition.unknown,
-        },
+        position: _position(state),
         online: online,
         camera: switch (json['camera']) {
           final String camera => camera,
+          _ => null,
+        },
+        sensor: switch (json['sensor']) {
+          final String sensor => _position(sensor),
+          _ => null,
+        },
+        seenByCamera: switch (json['camera_state']) {
+          final String seen => _position(seen),
           _ => null,
         },
       );
@@ -101,14 +122,18 @@ class GarageDoor {
       other.name == name &&
       other.position == position &&
       other.online == online &&
-      other.camera == camera;
+      other.camera == camera &&
+      other.sensor == sensor &&
+      other.seenByCamera == seenByCamera;
 
   @override
-  int get hashCode => Object.hash(name, position, online, camera);
+  int get hashCode =>
+      Object.hash(name, position, online, camera, sensor, seenByCamera);
 
   @override
   String toString() =>
-      'GarageDoor($name, $position, online: $online, camera: $camera)';
+      'GarageDoor($name, $position, online: $online, camera: $camera, '
+      'sensor: $sensor, seenByCamera: $seenByCamera)';
 }
 
 /// A light on a smart plug, as the hub last saw it.

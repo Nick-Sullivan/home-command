@@ -15,11 +15,13 @@
 //! - `POST /api/cameras/{name}/webrtc` with `{"type":"offer","sdp":...}`
 //!   → go2rtc's `{"type":"answer","sdp":...}`. go2rtc puts its ICE
 //!   candidates in the answer, so one round trip is the whole handshake.
-//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"opening"|"closing"|"unknown", "source": "camera"|"sensor", "sensor": "open"|"closed"|"unknown", "online": true, "camera": "garage"}`
+//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"opening"|"closing"|"unknown", "source": "camera"|"sensor", "sensor": "open"|"closed"|"unknown", "camera_state": "closing"|...|"unknown"|null, "online": true, "camera": "garage"}`
 //!   (`state` is the camera's view while it has one, otherwise the
 //!   opener's sensor, which only knows open or closed; `source` says which.
-//!   `sensor` is the sensor's own reading, `online` whether the opener
-//!   answers. `camera` is the camera that shows the door, or null)
+//!   `sensor` and `camera_state` are each one's own reading: `camera_state`
+//!   is `unknown` while the camera has no recent picture, and null if no
+//!   camera watches the door. `online` is whether the opener answers.
+//!   `camera` is the camera that shows the door, or null)
 //! - `POST /api/garage-door` with `{"action":"open"|"close"}` → the same
 //!   shape once the door gets there (one command, never resent). 409 if a
 //!   command is already running, 504 if the door didn't get there in its
@@ -251,6 +253,10 @@ pub struct GarageDoorView {
     pub source: String,
     /// The opener's sensor: `open`, `closed` or `unknown`.
     pub sensor: String,
+    /// The camera's own reading: `open`, `closed`, `opening`, `closing`, or
+    /// `unknown` while it has no recent picture. `None` if no camera watches
+    /// the door.
+    pub camera_state: Option<String>,
     /// Whether the opener answers.
     pub online: bool,
     /// The camera that shows the door, if one is set.
@@ -265,8 +271,8 @@ fn view(door: &GarageDoor, status: DoorStatus) -> GarageDoorView {
     let camera = door
         .vision
         .as_ref()
-        .and_then(|v| v.borrow().trusted(CAMERA_FRESH));
-    let (state, source) = match camera {
+        .map(|v| v.borrow().trusted(CAMERA_FRESH));
+    let (state, source) = match camera.flatten() {
         Some(state) => (state.to_string(), "camera"),
         None => (sensor.clone(), "sensor"),
     };
@@ -275,6 +281,7 @@ fn view(door: &GarageDoor, status: DoorStatus) -> GarageDoorView {
         state,
         source: source.into(),
         sensor,
+        camera_state: camera.map(|c| c.map_or("unknown".into(), |s| s.to_string())),
         online: status.online,
         camera: door.camera.clone(),
     }

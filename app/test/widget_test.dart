@@ -661,6 +661,49 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('the camera and the sensor each show their reading', (
+      tester,
+    ) async {
+      String? readings() =>
+          tester.widgetList<Text>(part('readings')).singleOrNull?.data;
+      await openDoor(
+        tester,
+        as: const GarageDoor(
+          name: 'garage_door',
+          position: DoorPosition.open,
+          online: true,
+          sensor: DoorPosition.open,
+          seenByCamera: DoorPosition.open,
+        ),
+      );
+      expect(readings(), 'Camera: open · Sensor: open');
+      // Just below the state, above the button.
+      expect(
+        tester.getRect(part('readings')).top,
+        greaterThan(tester.getRect(part('state')).bottom),
+      );
+      expect(
+        tester.getRect(part('readings')).bottom,
+        lessThan(tester.getRect(part('move')).top),
+      );
+
+      _hub('192.168.1.10:8080').door = const GarageDoor(
+        name: 'garage_door',
+        position: DoorPosition.closed,
+        online: false,
+        sensor: DoorPosition.unknown,
+        seenByCamera: DoorPosition.unknown,
+      );
+      await tester.pump(const Duration(seconds: 3));
+      expect(readings(), 'Camera: no picture · Sensor: not responding');
+
+      // No camera watching the door: no line.
+      _hub('192.168.1.10:8080').door = door(DoorPosition.closed);
+      await tester.pump(const Duration(seconds: 3));
+      expect(readings(), isNull);
+      await leave(tester);
+    });
+
     testWidgets('a move the camera sees shows, and polls quicker till done', (
       tester,
     ) async {

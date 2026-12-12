@@ -101,7 +101,9 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
       children: [
         AspectRatio(
           key: const ValueKey(('garage-door', 'camera')),
-          aspectRatio: 16 / 9,
+          // The shape of the camera's substream (352x288), which is what
+          // go2rtc streams: no bars at the sides.
+          aspectRatio: 352 / 288,
           child: StreamView(player: player),
         ),
         Expanded(
@@ -110,6 +112,16 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
       ],
     );
   }
+
+  /// One reading, for the line that compares the camera with the sensor.
+  static String _reading(DoorPosition? position, {required String missing}) =>
+      switch (position) {
+        DoorPosition.open => 'open',
+        DoorPosition.closed => 'closed',
+        DoorPosition.opening => 'opening',
+        DoorPosition.closing => 'closing',
+        DoorPosition.unknown || null => missing,
+      };
 
   /// Where the door is and the button. The icon stands in for the camera
   /// when there isn't one.
@@ -164,6 +176,18 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
             key: const ValueKey(('garage-door', 'state')),
             style: theme.textTheme.headlineMedium,
           ),
+          if (door.seenByCamera case final seen?) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Camera: ${_reading(seen, missing: 'no picture')} · '
+              'Sensor: ${_reading(door.online ? door.sensor : null, missing: 'not responding')}',
+              key: const ValueKey(('garage-door', 'readings')),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: 32),
           SizedBox(
             width: 200,

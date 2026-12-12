@@ -261,6 +261,7 @@ async fn garage_door_state_comes_from_the_watcher() {
             state: "closed".into(),
             source: "sensor".into(),
             sensor: "closed".into(),
+            camera_state: None,
             online: true,
             camera: Some("garage".into()),
         }
@@ -285,10 +286,12 @@ async fn the_camera_gives_the_state_while_it_sees_the_door() {
         (v.state.as_str(), v.source.as_str(), v.sensor.as_str()),
         ("opening", "camera", "closed")
     );
+    assert_eq!(v.camera_state.as_deref(), Some("opening"));
     // A camera gone quiet, or blinded, falls back to the sensor.
     vision.send_replace(seen(State::Opening, 10));
     let v = door_view(&hub).await;
     assert_eq!((v.state.as_str(), v.source.as_str()), ("closed", "sensor"));
+    assert_eq!(v.camera_state.as_deref(), Some("unknown"));
     vision.send_replace(seen(State::Unknown, 0));
     assert_eq!(door_view(&hub).await.source, "sensor");
 }

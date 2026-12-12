@@ -105,3 +105,9 @@ doesn't start, the Pi goes back to the old one and never tries that tag again.
 A release never carries `hub.toml` (it holds passwords). After changing it,
 run `.\deploy\pi\push-config.ps1`; release first if the change uses a setting
 that's new in this version.
+
+Once it builds, you can update it quicker with:
+```powershell
+./deploy/pi/update-now.ps1
+./deploy/pi/push-config.ps1
+```

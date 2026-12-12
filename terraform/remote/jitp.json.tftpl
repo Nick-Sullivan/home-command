@@ -6,7 +6,7 @@
     "thing": {
       "Type": "AWS::IoT::Thing",
       "Properties": {
-        "ThingName": { "Fn::Join": ["", ["${hub_id}-", { "Ref": "AWS::IoT::Certificate::Id" }]] }
+        "ThingName": { "Ref": "AWS::IoT::Certificate::Id" }
       }
     },
     "certificate": {

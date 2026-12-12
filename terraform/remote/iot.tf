@@ -14,15 +14,17 @@ resource "aws_iot_ca_certificate" "hub" {
 
   registration_config {
     role_arn = aws_iam_role.jitp.arn
+    # Just-in-time provisioning takes only Ref, not Fn::Join: a template
+    # that joins strings fails with the formula itself as the thing name.
     template_body = templatefile("${path.module}/jitp.json.tftpl", {
-      hub_id      = var.hub_id
       policy_name = aws_iot_policy.phone.name
     })
   }
 }
 
-# Phones: each connects only as its own thing (`<hub id>-<certificate id>`,
-# so never as the hub), and uses only its own sessions' topics.
+# Phones: each connects only as its own thing, named by its certificate id
+# (the hex SHA-256 of the certificate), so never as the hub, and uses only
+# its own sessions' topics.
 resource "aws_iot_policy" "phone" {
   name = "home-command-${var.hub_id}-phone"
   policy = jsonencode({

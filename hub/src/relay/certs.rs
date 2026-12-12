@@ -110,17 +110,16 @@ pub fn identity(
 }
 
 /// The MQTT client id a phone (or the probe) must use: the AWS IoT thing
-/// name just-in-time provisioning gives its certificate,
-/// `<hub id>-<certificate id>`, where the certificate id is the lowercase
-/// hex SHA-256 of its DER. IoT Core's policy lets a certificate connect only
-/// under its own thing's name.
-pub fn thing_name(hub_id: &str, cert_der: &[u8]) -> String {
-    let id: String = ring::digest::digest(&ring::digest::SHA256, cert_der)
+/// name just-in-time provisioning gives its certificate, which is the
+/// certificate's id, the lowercase hex SHA-256 of its DER. (Checked against
+/// IoT Core: it names a certificate by that hash.) IoT Core's policy lets a
+/// certificate connect only under its own thing's name.
+pub fn thing_name(cert_der: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, cert_der)
         .as_ref()
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("{hub_id}-{id}")
+        .collect()
 }
 
 /// `hub remote probe`'s identity: a client certificate from the hub CA
@@ -142,7 +141,7 @@ pub fn probe_identity(
         .with_context(|| format!("reading {}", cert_path.display()))?;
     let key = PrivateKeyDer::from_pem_file(&key_path)
         .with_context(|| format!("reading {}", key_path.display()))?;
-    let client_id = thing_name(&ca.id(), &cert);
+    let client_id = thing_name(&cert);
     Ok((
         vec![cert, CertificateDer::from(ca.cert_der().to_vec())],
         key,

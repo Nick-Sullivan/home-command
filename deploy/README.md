@@ -34,7 +34,8 @@ The hub answers only phones it has paired with. From the repo root:
 
 It shows a QR code. In Home Command, open **Hub** and tap **Scan pairing
 code**. The code works once, within 10 minutes; the script says when the
-phone has paired. Pairing the same name again replaces that phone.
+phone has paired. Pairing the same name again replaces that phone. If the Pi's address
+changes, pair again the same way.
 
 ```powershell
 .\deploy\pi\pair.ps1 -List              # the paired phones

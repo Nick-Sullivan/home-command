@@ -10,10 +10,9 @@ import 'app_settings.dart';
 /// The hub at an address, trusted only if its CA has fingerprint `pin`.
 typedef HubAt = Hub Function(String address, String pin);
 
-/// Where the hub is chosen. A phone first pairs by scanning the code
-/// `pair.ps1` shows. Once paired, its hub is listed when found on the
-/// network, or its address can be typed; either way, Connect checks the hub
-/// answers before keeping the address.
+/// The hub this phone is paired with, and pairing. A phone pairs by scanning
+/// the code `pair.ps1` shows; pairing again (e.g. after the hub's address
+/// changes) replaces the hub it had.
 class HubAddressScreen extends StatefulWidget {
   const HubAddressScreen({
     super.key,
@@ -35,7 +34,7 @@ class HubAddressScreen extends StatefulWidget {
   /// A pairing link to pair with straight away (debug builds, over adb).
   final String? startLink;
 
-  /// Called once the address is saved; e.g. to close this screen.
+  /// Called once a hub is paired and saved; e.g. to close this screen.
   final VoidCallback? onConnected;
 
   @override
@@ -43,35 +42,18 @@ class HubAddressScreen extends StatefulWidget {
 }
 
 class _HubAddressScreenState extends State<HubAddressScreen> {
-  late final _address = TextEditingController(
-    text: widget.settings.hasHub ? widget.settings.hubAddress : '',
-  );
-  bool _connecting = false;
   bool _pairing = false;
-  bool get _busy => _connecting || _pairing;
-  String? _error;
   String? _pairError;
 
-  /// Everything seen on the network, paired or not: pairing falls back to
-  /// these when the code's own addresses don't answer.
+  /// Hubs seen on the network: pairing falls back to these when the code's
+  /// own addresses don't answer.
   List<FoundHub> _found = const [];
-
-  /// The paired hub when found, by name, with the address that answered.
-  final _reachable = <String, String>{};
   StreamSubscription<List<FoundHub>>? _finding;
-
-  /// The bar under the app bar shows until the hub turns up, or for a
-  /// while.
-  bool _searching = true;
-  Timer? _searchTimeout;
 
   @override
   void initState() {
     super.initState();
-    _finding = widget.finder.find().listen(_onFound);
-    _searchTimeout = Timer(const Duration(seconds: 10), () {
-      if (mounted) setState(() => _searching = false);
-    });
+    _finding = widget.finder.find().listen((hubs) => _found = hubs);
     if (PairingCode.parse(widget.startLink ?? '') case final code?) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _pair(code));
     }
@@ -80,65 +62,7 @@ class _HubAddressScreenState extends State<HubAddressScreen> {
   @override
   void dispose() {
     _finding?.cancel();
-    _searchTimeout?.cancel();
-    _address.dispose();
     super.dispose();
-  }
-
-  Future<void> _onFound(List<FoundHub> hubs) async {
-    _found = hubs;
-    final pin = widget.settings.hubPin;
-    final ours = [
-      for (final h in hubs)
-        if (pin != null && h.ca == pin) h,
-    ];
-    final names = {for (final h in ours) h.name};
-    setState(() => _reachable.removeWhere((name, _) => !names.contains(name)));
-    for (final hub in ours) {
-      final address = await reachableAddress(
-        hub.addresses,
-        (address) => widget.hubAt(address, pin!),
-      );
-      if (!mounted) return;
-      setState(() {
-        if (address == null) {
-          _reachable.remove(hub.name);
-        } else {
-          _reachable[hub.name] = address;
-          _searching = false;
-        }
-      });
-    }
-  }
-
-  Future<void> _connect() async {
-    final address = _address.text.trim();
-    final pin = widget.settings.hubPin;
-    if (address.isEmpty || _busy || pin == null) return;
-    setState(() {
-      _connecting = true;
-      _error = null;
-    });
-    try {
-      await widget.hubAt(address, pin).cameras();
-    } on HubException catch (e) {
-      if (mounted) {
-        setState(() {
-          _connecting = false;
-          _error = e.message;
-        });
-      }
-      return;
-    }
-    if (!mounted) return;
-    setState(() => _connecting = false);
-    widget.settings.setHubAddress(address);
-    widget.onConnected?.call();
-  }
-
-  void _choose(String address) {
-    _address.text = address;
-    _connect();
   }
 
   Future<void> _scan() async {
@@ -153,7 +77,7 @@ class _HubAddressScreenState extends State<HubAddressScreen> {
   }
 
   Future<void> _pair(PairingCode code) async {
-    if (_busy) return;
+    if (_pairing) return;
     setState(() {
       _pairing = true;
       _pairError = null;
@@ -184,140 +108,121 @@ class _HubAddressScreenState extends State<HubAddressScreen> {
     } on HubException catch (e) {
       return e.message;
     }
-    widget.settings.setPairedHub(address: address, pin: code.fingerprint);
-    widget.onConnected?.call();
+    // A moment to see it worked, then on to Home.
+    if (mounted) setState(() => _pairedWith = code.hubName);
+    await Future<void>.delayed(pairedPause);
+    // Saved even if the screen was left meanwhile: the hub has paired.
+    widget.settings.setPairedHub(
+      name: code.hubName,
+      address: address,
+      pin: code.fingerprint,
+    );
+    if (mounted) widget.onConnected?.call();
     return null;
   }
 
+  /// How long "Paired with …" shows before Home.
+  static const pairedPause = Duration(milliseconds: 1600);
+
+  /// The hub just paired with, while that shows.
+  String? _pairedWith;
+
   @override
   Widget build(BuildContext context) {
-    final paired = widget.settings.hasHub;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Hub'),
-        bottom: paired && _searching
-            ? const PreferredSize(
-                preferredSize: Size.fromHeight(4),
-                child: LinearProgressIndicator(key: ValueKey('searching')),
-              )
-            : null,
+    if (_pairedWith case final hub?) {
+      return Scaffold(body: _PairedTick(hub: hub));
+    }
+    final settings = widget.settings;
+    final error = switch (_pairError) {
+      final error? => Text(
+        error,
+        key: const ValueKey('pair-error'),
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
       ),
-      body: paired ? _paired(context) : _unpaired(context),
-    );
-  }
-
-  Widget _scanButton() => FilledButton.icon(
-    key: const ValueKey('scan'),
-    onPressed: _busy ? null : _scan,
-    icon: _pairing
-        ? const SizedBox.square(
-            dimension: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
-        : const Icon(Icons.qr_code_scanner),
-    label: const Text('Scan pairing code'),
-  );
-
-  Widget? _pairErrorText(BuildContext context) => switch (_pairError) {
-    final error? => Text(
-      error,
-      key: const ValueKey('pair-error'),
-      style: TextStyle(color: Theme.of(context).colorScheme.error),
-    ),
-    null => null,
-  };
-
-  Widget _unpaired(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        // The phone can't know where the code comes from.
-        const Text(
-          'Run pair.ps1 on your computer, then scan the code it '
-          'shows.',
-        ),
-        const SizedBox(height: 16),
-        Align(alignment: Alignment.centerLeft, child: _scanButton()),
-        if (_pairErrorText(context) case final error?) ...[
-          const SizedBox(height: 12),
-          error,
-        ],
-      ],
-    );
-  }
-
-  Widget _paired(BuildContext context) {
-    final saved = widget.settings.hubAddress;
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      children: [
-        for (final MapEntry(key: name, value: address) in _reachable.entries)
-          ListTile(
-            key: ValueKey(('found-hub', name)),
-            leading: const Icon(Icons.hub_outlined),
-            title: Text(name),
-            subtitle: Text(address),
-            trailing: address == saved ? const Icon(Icons.check) : null,
-            enabled: !_busy,
-            onTap: () => _choose(address),
-          ),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: TextField(
-            key: const ValueKey('hub-address'),
-            controller: _address,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            enabled: !_busy,
-            decoration: InputDecoration(
-              labelText: 'Hub address',
-              // The form isn't guessable: host and port.
-              hintText: '192.168.1.10:8443',
-              errorText: _error,
-              border: const OutlineInputBorder(),
+      null => null,
+    };
+    return Scaffold(
+      appBar: AppBar(title: const Text('Hub')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (settings.hasHub) ...[
+            ListTile(
+              key: const ValueKey('paired-hub'),
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.hub_outlined),
+              title: Text(settings.hubName ?? 'Hub'),
+              subtitle: Text(settings.hubAddress!),
             ),
-            onSubmitted: (_) => _connect(),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              onPressed: _busy ? null : _connect,
-              child: _connecting
+            const SizedBox(height: 16),
+          ] else ...[
+            // The phone can't know where the code comes from.
+            const Text(
+              'Run pair.ps1 on your computer, then scan the code it shows.',
+            ),
+            const SizedBox(height: 16),
+          ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              key: const ValueKey('scan'),
+              onPressed: _pairing ? null : _scan,
+              icon: _pairing
                   ? const SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Connect'),
+                  : const Icon(Icons.qr_code_scanner),
+              label: const Text('Scan pairing code'),
             ),
           ),
+          if (error != null) ...[const SizedBox(height: 12), error],
+        ],
+      ),
+    );
+  }
+}
+
+/// A tick that pops in, then "Paired with [hub]" fading in under it.
+class _PairedTick extends StatelessWidget {
+  const _PairedTick({required this.hub});
+
+  final String hub;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      key: const ValueKey('paired'),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 700),
+        builder: (context, t, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Transform.scale(
+              scale: Curves.elasticOut.transform(t),
+              child: Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.check, size: 56, color: scheme.onPrimary),
+              ),
+            ),
+            const SizedBox(height: 24),
+            Opacity(
+              opacity: Curves.easeIn.transform((t * 2 - 1).clamp(0.0, 1.0)),
+              child: Text(
+                'Paired with $hub',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+          ],
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Divider(),
-        ),
-        // Pairing again, e.g. with a new hub.
-        ListTile(
-          key: const ValueKey('scan'),
-          leading: const Icon(Icons.qr_code_scanner),
-          title: const Text('Scan pairing code'),
-          trailing: _pairing
-              ? const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : null,
-          enabled: !_busy,
-          onTap: _scan,
-        ),
-        if (_pairErrorText(context) case final error?)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: error,
-          ),
-      ],
+      ),
     );
   }
 }

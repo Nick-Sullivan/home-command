@@ -43,7 +43,7 @@ Nothing keeps running between sessions. From the repo root, in the Bash tool:
   close it (CLAUDE.md, "Garage door safety"); reading state is fine.
 - **Phone:** wireless debugging, screen 1080x2424. App package
   `com.homecommand.app`. Hub address on the phone: the laptop's Wi-Fi
-  address, port 8443. It must be paired first (see "Pairing" below).
+  address, port 8443, set by pairing (see "Pairing" below).
 - **Laptop:** on Wi-Fi. It also has Tailscale and WSL adapters, which a phone
   can't reach.
 
@@ -126,7 +126,7 @@ Same recipe as `../command_tower`'s verify skill:
 - Use the Bash tool with `export MSYS_NO_PATHCONV=1`. Screenshot with
   `adb exec-out screencap -p > shot.png` and Read it. Pixel 3a is 1080x2220.
 - Hub address on the emulator: `10.0.2.2:8443`. On a phone on the Wi-Fi:
-  the laptop's address, port 8443. Both must be paired first.
+  the laptop's address, port 8443. Both come from pairing.
 - Expected: the camera list (Alfresco, Shed greyed out); opening one shows
   video within ~3 s (logcat: ICE `checking => connected`, then
   `c2.goldfish.h264.decoder`). Back closes the stream: go2rtc's
@@ -140,11 +140,11 @@ Same recipe as `../command_tower`'s verify skill:
 - `cargo hub run` advertises `_homecommand._tcp` on the LAN adapters only;
   `cargo test --test discovery` checks advertise → browse → goodbye on this
   machine (needs a LAN adapter; touches no other device).
-- On the phone, the Hub screen (first launch, or ⚙ on Home) lists the hub by
-  the laptop's name and address; tapping it connects.
-- The emulator's virtual network doesn't pass mDNS through, so nothing is
-  found there; pairing uses the addresses in the code, and `10.0.2.2:8443`
-  can be typed once paired.
+- The app uses mDNS only while pairing, as a fallback when the addresses in
+  the pairing code don't answer. There's no address to type: if the hub's
+  address changes, pair again (Hub screen, ⚙ on Home).
+- The emulator's virtual network doesn't pass mDNS through; add
+  `addr=10.0.2.2%3A8443` to the pairing link (see Pairing).
 - Before tapping on the phone, check `adb shell dumpsys window | grep
   mCurrentFocus` shows `com.homecommand.app`, and that it isn't asleep
   (`dumpsys power | grep mWakefulness`). Never send taps to another app.

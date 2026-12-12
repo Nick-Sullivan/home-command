@@ -24,9 +24,9 @@ abstract class StreamPlayer extends ChangeNotifier {
 
 typedef StreamPlayerFactory = StreamPlayer Function(Hub hub, String camera);
 
-/// Receives a camera's video over WebRTC. The hub passes the offer to go2rtc
-/// and returns its answer, candidates included, so one round trip sets it up;
-/// the video then comes straight from go2rtc on the home network.
+/// Receives a camera's video (no sound) over WebRTC. The hub passes the offer
+/// to go2rtc and returns its answer, candidates included, so one round trip
+/// sets it up; the video then comes straight from go2rtc on the home network.
 class WebRtcStreamPlayer extends StreamPlayer {
   WebRtcStreamPlayer(this._hub, this._camera);
 
@@ -36,18 +36,6 @@ class WebRtcStreamPlayer extends StreamPlayer {
   /// Long enough for a slow NVR to start a stream; short enough not to leave
   /// someone staring at a spinner.
   static const _startTimeout = Duration(seconds: 15);
-
-  /// The cameras' sound plays as media, so the volume buttons change media
-  /// volume. The plugin's default is a voice call's audio, which the buttons
-  /// treat as call volume. Done once, before the first connection: WebRTC
-  /// fixes its audio player's settings when it starts.
-  static final Future<void> _mediaAudio = () async {
-    final media = AndroidAudioConfiguration.media;
-    await WebRTC.initialize(
-      options: {'androidAudioConfiguration': media.toMap()},
-    );
-    await Helper.setAndroidAudioConfiguration(media);
-  }();
 
   /// A fresh one per attempt: its first-frame signal comes from the native
   /// side, and isn't promised to fire again for a reused renderer.
@@ -84,7 +72,6 @@ class WebRtcStreamPlayer extends StreamPlayer {
     await _closePeer();
     _set(StreamState.connecting);
     try {
-      await _mediaAudio;
       final renderer = RTCVideoRenderer();
       await renderer.initialize();
       if (_disposed) {
@@ -127,7 +114,10 @@ class WebRtcStreamPlayer extends StreamPlayer {
           gathered.complete();
         }
       };
-      await pc.setLocalDescription(await pc.createOffer());
+      // Empty constraints, not the plugin's default, which asks for audio
+      // too. Without an audio track the phone stays out of call mode (the
+      // plugin switches to it for any audio, taking over the volume keys).
+      await pc.setLocalDescription(await pc.createOffer({}));
       // Send our candidates with the offer: gathering is quick on a LAN, and
       // go2rtc doesn't take trickled ones over this API.
       await gathered.future.timeout(

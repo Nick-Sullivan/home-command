@@ -193,9 +193,19 @@ Finder _camera(String name) => find.byKey(ValueKey(('camera', name)));
 
 Finder _homeTile(String name) => find.byKey(ValueKey(('home', name)));
 
-/// From Home, into the camera list.
+/// From Home, into the Cameras grid, with every camera's video playing (a
+/// connecting spinner never lets pumpAndSettle finish).
 Future<void> _openCameras(WidgetTester tester) async {
   await tester.tap(_homeTile('cameras'));
+  await _openTransition(tester);
+  await _allPlaying(tester);
+}
+
+/// Every player so far is playing, and the screen has caught up.
+Future<void> _allPlaying(WidgetTester tester) async {
+  for (final player in _players) {
+    player.set(StreamState.playing);
+  }
   await tester.pumpAndSettle();
 }
 
@@ -233,9 +243,9 @@ void main() {
       );
       expect(find.text('Front'), findsOneWidget);
       expect(find.text('Garage'), findsOneWidget);
-      // Not live: listed, but greyed out.
-      expect(tester.widget<ListTile>(_camera('alfresco')).enabled, isFalse);
-      expect(tester.widget<ListTile>(_camera('garage')).enabled, isTrue);
+      // Not live: shown, but with no video.
+      expect(find.text('Alfresco'), findsOneWidget);
+      expect(_players.map((p) => p.camera), ['front', 'garage']);
     });
 
     testWidgets('an unreachable hub says so, and nothing is saved', (
@@ -587,47 +597,84 @@ void main() {
   group('with a hub', () {
     const saved = {'hubAddress': '192.168.1.10:8080'};
 
-    testWidgets('opening a camera plays it; going back stops it', (
+    Finder videoIn(String camera) => find.descendant(
+      of: _camera(camera),
+      matching: find.byKey(const ValueKey('fake-video')),
+    );
+    Finder title(String text) =>
+        find.descendant(of: find.byType(AppBar), matching: find.text(text));
+
+    testWidgets('every live camera plays in the grid; leaving stops them', (
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
-      await _openCameras(tester);
-      await tester.tap(find.text('Garage'));
+      await tester.tap(_homeTile('cameras'));
       await _openTransition(tester);
 
-      final player = _players.single;
-      expect(player.camera, 'garage');
-      expect(player.starts, 1);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.byKey(const ValueKey('fake-video')), findsNothing);
+      expect(_players.map((p) => p.camera), ['front', 'garage']);
+      expect(_players.map((p) => p.starts), [1, 1]);
+      expect(find.byType(CircularProgressIndicator), findsNWidgets(2));
 
-      player.set(StreamState.playing);
-      await tester.pump();
-      expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await _allPlaying(tester);
+      expect(videoIn('front'), findsOneWidget);
+      expect(videoIn('garage'), findsOneWidget);
+      // No video: a tile with its name, and no player.
+      expect(videoIn('alfresco'), findsNothing);
+      expect(find.text('Alfresco'), findsOneWidget);
+      // Two to a row.
+      expect(
+        tester.getCenter(_camera('garage')).dy,
+        tester.getCenter(_camera('front')).dy,
+      );
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(player.disposed, isTrue);
-      expect(find.text('Cameras'), findsOneWidget);
+      expect(_players.every((p) => p.disposed), isTrue);
     });
 
-    testWidgets('a failed stream shows why, and Retry starts it again', (
+    testWidgets('tapping a camera fills the screen with the same video', (
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
       await _openCameras(tester);
-      await tester.tap(find.text('Front'));
-      await _openTransition(tester);
-      final player = _players.single;
+      final garage = _players[1];
 
-      player.set(StreamState.failed, 'Lost the video.');
+      await tester.tap(_camera('garage'));
+      await tester.pumpAndSettle();
+      expect(title('Garage'), findsOneWidget);
+      expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
+      // No second connection.
+      expect(_players, hasLength(2));
+      expect(garage.starts, 1);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(title('Cameras'), findsOneWidget);
+      expect(garage.disposed, isFalse);
+      expect(videoIn('garage'), findsOneWidget);
+    });
+
+    testWidgets('a failed camera shows why, and Retry restarts only it', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved);
+      await _openCameras(tester);
+      final [front, garage] = _players;
+
+      front.set(StreamState.failed, 'Lost the video.');
       await tester.pump();
       expect(find.text('Lost the video.'), findsOneWidget);
       await tester.tap(find.text('Retry'));
       await tester.pump();
-      expect(player.starts, 2);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(front.starts, 2);
+      expect(garage.starts, 1);
+      expect(
+        find.descendant(
+          of: _camera('front'),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a camera without video can\'t be opened', (tester) async {
@@ -635,7 +682,26 @@ void main() {
       await _openCameras(tester);
       await tester.tap(find.text('Alfresco'));
       await tester.pumpAndSettle();
-      expect(_players, isEmpty);
+      expect(title('Cameras'), findsOneWidget);
+      expect(_players, hasLength(2));
+    });
+
+    testWidgets('a refresh starts a camera that came back', (tester) async {
+      await _pumpApp(tester, saved: saved);
+      await _openCameras(tester);
+      _hubAt('192.168.1.10:8080').cameraList = const [
+        Camera(name: 'front', live: true),
+        Camera(name: 'garage', live: true),
+        Camera(name: 'alfresco', live: true),
+      ];
+      await tester.drag(find.text('Front'), const Offset(0, 300));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await _allPlaying(tester);
+      // The others keep going; only Alfresco is new.
+      expect(_players.map((p) => p.camera), ['front', 'garage', 'alfresco']);
+      expect(_players.map((p) => p.starts), [1, 1, 1]);
+      expect(videoIn('alfresco'), findsOneWidget);
     });
 
     testWidgets('a failed refresh keeps the list and says why', (tester) async {
@@ -681,6 +747,7 @@ void main() {
     tester,
   ) async {
     _hubs = {};
+    _players = [];
     final address = '192.168.1.10:8080';
     tester.view.physicalSize = const Size(1080, 2220);
     tester.view.devicePixelRatio = 2.75;
@@ -693,7 +760,11 @@ void main() {
         settings: settings,
         hubAt: _hubAt,
         finder: _FakeFinder(),
-        playerFor: (hub, camera) => _FakePlayer(camera),
+        playerFor: (hub, camera) {
+          final player = _FakePlayer(camera);
+          _players.add(player);
+          return player;
+        },
       ),
     );
     await tester.pumpAndSettle();
@@ -702,7 +773,8 @@ void main() {
 
     _hubAt(address).down = false;
     await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await _allPlaying(tester);
     expect(find.text('Garage'), findsOneWidget);
   });
 

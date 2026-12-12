@@ -37,6 +37,18 @@ class WebRtcStreamPlayer extends StreamPlayer {
   /// someone staring at a spinner.
   static const _startTimeout = Duration(seconds: 15);
 
+  /// The cameras' sound plays as media, so the volume buttons change media
+  /// volume. The plugin's default is a voice call's audio, which the buttons
+  /// treat as call volume. Done once, before the first connection: WebRTC
+  /// fixes its audio player's settings when it starts.
+  static final Future<void> _mediaAudio = () async {
+    final media = AndroidAudioConfiguration.media;
+    await WebRTC.initialize(
+      options: {'androidAudioConfiguration': media.toMap()},
+    );
+    await Helper.setAndroidAudioConfiguration(media);
+  }();
+
   /// A fresh one per attempt: its first-frame signal comes from the native
   /// side, and isn't promised to fire again for a reused renderer.
   RTCVideoRenderer? _renderer;
@@ -72,6 +84,7 @@ class WebRtcStreamPlayer extends StreamPlayer {
     await _closePeer();
     _set(StreamState.connecting);
     try {
+      await _mediaAudio;
       final renderer = RTCVideoRenderer();
       await renderer.initialize();
       if (_disposed) {

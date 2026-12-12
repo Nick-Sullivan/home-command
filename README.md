@@ -82,6 +82,7 @@ it. What each device needs, and commands for checking one on its own:
 Commit and push, then tag a new, higher version:
 
 ```powershell
+git tag --list
 git tag v0.1.1
 git push origin v0.1.1
 ```

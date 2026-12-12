@@ -206,6 +206,12 @@ class HubException implements Exception {
   String toString() => message;
 }
 
+/// The hub didn't answer at all (as opposed to answering with an error):
+/// the way to it may be what's wrong.
+class HubUnreachableException extends HubException {
+  const HubUnreachableException(super.message);
+}
+
 abstract interface class Hub {
   /// Whether the hub answers at all; never throws. Needs no pairing.
   Future<bool> isUp();

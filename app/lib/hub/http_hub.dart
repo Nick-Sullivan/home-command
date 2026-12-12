@@ -15,8 +15,13 @@ class HttpHub implements Hub {
     required this.pin,
     http.Client? client,
     PhoneKey key = const KeystorePhoneKey(),
+    String? unreachable,
   }) : _client = client ?? KeystoreHttpClient(pin),
-       _key = key;
+       _key = key,
+       _unreachable = unreachable ?? "Can't reach the hub at $address.";
+
+  /// What a failed connection says.
+  final String _unreachable;
 
   /// `host:port`, e.g. `192.168.1.10:8443`.
   final String address;
@@ -73,6 +78,22 @@ class HttpHub implements Hub {
     } on Object {
       return false;
     }
+  }
+
+  /// The hub's relay id, and the relay that reaches it from outside the
+  /// home (null if it has none): `GET /api/hub`.
+  Future<({String id, String? relay})> hubInfo() async {
+    final body = await _send(() => _client.get(_uri('/api/hub')));
+    if (body case {'id': String id}) {
+      return (
+        id: id,
+        relay: switch (body['relay']) {
+          final String relay => relay,
+          _ => null,
+        },
+      );
+    }
+    throw const HubException('The hub sent a bad reply.');
   }
 
   @override
@@ -171,9 +192,9 @@ class HttpHub implements Hub {
     try {
       response = await request().timeout(timeout);
     } on TimeoutException {
-      throw HubException("Can't reach the hub at $address.");
+      throw HubUnreachableException(_unreachable);
     } on http.ClientException {
-      throw HubException("Can't reach the hub at $address.");
+      throw HubUnreachableException(_unreachable);
     }
     final Object? body;
     try {

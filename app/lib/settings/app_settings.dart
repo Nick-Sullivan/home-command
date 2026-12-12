@@ -28,15 +28,44 @@ class AppSettings extends ChangeNotifier {
   bool get hasHub => hubAddress != null && hubPin != null;
 
   /// After pairing: the hub called [name] at [address], whose CA is [pin].
+  /// A different hub forgets the old one's relay.
   void setPairedHub({
     required String name,
     required String address,
     required String pin,
   }) {
     if (name == hubName && address == hubAddress && pin == hubPin) return;
+    if (pin != hubPin) {
+      _prefs.remove(_hubIdKey);
+      _prefs.remove(_relayKey);
+    }
     _prefs.setString(_hubNameKey, name);
     _prefs.setString(_hubAddressKey, address);
     _prefs.setString(_hubPinKey, pin);
     notifyListeners();
+  }
+
+  static const _hubIdKey = 'hubId';
+  static const _relayKey = 'hubRelay';
+
+  /// How to reach the paired hub away from home: its relay id and the relay
+  /// (an AWS IoT endpoint). Null until the app has asked the hub at home,
+  /// or if the hub has no relay.
+  ({String hubId, String endpoint})? get relay {
+    final id = _prefs.getString(_hubIdKey);
+    final endpoint = _prefs.getString(_relayKey);
+    if (id == null || endpoint == null) return null;
+    return (hubId: id, endpoint: endpoint);
+  }
+
+  /// What the hub said at home (`GET /api/hub`). Doesn't notify: nothing on
+  /// screen shows it, and a rebuild would make a new hub.
+  void setRelay({required String hubId, required String? endpoint}) {
+    _prefs.setString(_hubIdKey, hubId);
+    if (endpoint == null) {
+      _prefs.remove(_relayKey);
+    } else {
+      _prefs.setString(_relayKey, endpoint);
+    }
   }
 }

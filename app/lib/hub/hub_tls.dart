@@ -53,6 +53,44 @@ class KeystorePhoneKey implements PhoneKey {
   }
 }
 
+/// Reaching the hub through its relay (AWS IoT Core) when it isn't on the
+/// same network. Abstract so tests can stand in for the Kotlin side.
+abstract interface class Relay {
+  /// A local `host:port` whose connections reach the hub [hubId] through
+  /// [endpoint], as the phone paired with the hub whose CA is [pin].
+  /// Throws [HubUnreachableException] if the relay can't be reached.
+  Future<String> address({
+    required String endpoint,
+    required String hubId,
+    required String pin,
+  });
+}
+
+/// The Kotlin side: `HubRelay.kt`, a local port tunnelled over MQTT.
+class KeystoreRelay implements Relay {
+  const KeystoreRelay();
+
+  @override
+  Future<String> address({
+    required String endpoint,
+    required String hubId,
+    required String pin,
+  }) async {
+    try {
+      final port = await _channel.invokeMethod<int>('relayPort', {
+        'endpoint': endpoint,
+        'hubId': hubId,
+        'pin': pin,
+      });
+      return '127.0.0.1:$port';
+    } on PlatformException {
+      throw const HubUnreachableException(
+        "Can't reach the hub through the relay.",
+      );
+    }
+  }
+}
+
 /// The link the app was started with, once; for pairing the emulator over
 /// adb (`am start -d`), as it has no camera to scan with.
 Future<String?> takeStartLink() =>

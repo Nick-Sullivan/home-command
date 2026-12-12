@@ -2,6 +2,7 @@ package com.homecommand.app
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -79,6 +80,7 @@ class HubTls : MethodChannel.MethodCallHandler {
                     e is IOException -> "unreachable"
                     else -> "failed"
                 }
+                Log.w("HubTls", "${call.method} failed: $e")
                 main.post { result.error(code, e.toString(), null) }
             }
         }
@@ -104,8 +106,28 @@ class HubTls : MethodChannel.MethodCallHandler {
             synchronized(this) { sockets = null }
         }
         "request" -> request(call)
+        "relayPort" -> relay.port(
+            call.argument<String>("endpoint")!!,
+            call.argument<String>("hubId")!!,
+            call.argument<String>("pin")!!,
+        )
         else -> throw IllegalArgumentException("no method ${call.method}")
     }
+
+    /** Away from home: AWS IoT Core, logged in with the paired certificate. */
+    private val relay = HubRelay(
+        sockets = { pin ->
+            SSLContext.getInstance("TLS").apply {
+                // AWS's own certificate, checked against the system's CAs.
+                init(arrayOf(PairedKeyManager(pin)), null, null)
+            }.socketFactory
+        },
+        certificate = { pin ->
+            keyStore().getCertificateChain(ALIAS)
+                ?.takeIf { it.size == 2 && fingerprint(it[1].encoded) == pin }
+                ?.get(0)?.encoded
+        },
+    )
 
     private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 

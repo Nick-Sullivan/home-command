@@ -2,9 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'home/home_screen.dart';
-import 'hub/http_hub.dart';
 import 'hub/hub_finder.dart';
 import 'hub/hub_tls.dart';
+import 'hub/routed_hub.dart';
 import 'settings/app_settings.dart';
 import 'settings/hub_address.dart';
 import 'settings/pairing_scanner.dart';
@@ -20,7 +20,13 @@ Future<void> main() async {
   runApp(
     MyApp(
       settings: settings,
-      hubAt: (address, pin) => HttpHub(address, pin: pin),
+      // At home straight to the hub, away through its relay.
+      hubAt: (address, pin) => RoutedHub(
+        address: address,
+        pin: pin,
+        settings: settings,
+        relay: const KeystoreRelay(),
+      ),
       playerFor: WebRtcStreamPlayer.new,
       finder: BonsoirHubFinder(),
       scan: scanPairingCode,

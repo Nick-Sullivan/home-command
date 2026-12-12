@@ -66,6 +66,16 @@ To change the Wi-Fi, set the card up again from step 1.
 See [Release](../README.md#release) in the main README. The first time you
 set up a Pi, push a tag, or the Pi has nothing to install.
 
+The Pi checks for a new release every 5 minutes. To install it now, once
+the release has been published (the repo's Actions tab shows the build):
+
+```powershell
+.\deploy\pi\update-now.ps1
+```
+
+It runs the same updater, so a release that doesn't start is still rolled
+back.
+
 ## If something's wrong
 
 Open **http://hub.local/**. Anything wrong is listed at the top under

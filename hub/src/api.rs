@@ -22,11 +22,16 @@
 //!   is `unknown` while the camera has no recent picture, and null if no
 //!   camera watches the door. `online` is whether the opener answers.
 //!   `camera` is the camera that shows the door, or null)
-//! - `POST /api/garage-door` with `{"action":"open"|"close"}` → the same
-//!   shape once the door gets there (one command, never resent). 409 if a
-//!   command is already running, 504 if the door didn't get there in its
-//!   travel time, 502 if the opener is unreachable. 404 if no door is
-//!   configured.
+//! - `POST /api/garage-door` with `{"action":"open"|"close"}` and an
+//!   `X-Sent-At` header (when the phone sent it, unix milliseconds) → the
+//!   same shape once the door gets there (one command, never resent). 400
+//!   without `X-Sent-At`; 409 if it's more than [`COMMAND_MAX_AGE`] off the
+//!   hub's clock (held up on the way, or a clock is wrong), or if a command
+//!   is already running; 504 if the door didn't get there in its travel
+//!   time, 502 if the opener is unreachable. 404 if no door is configured.
+//! - `GET  /api/hub`                  → `{"id": "0123456789abcdef", "relay": "abc-ats.iot.<region>.amazonaws.com"|null}`
+//!   (the hub's relay id and the relay it's reachable through from outside
+//!   the home, see [`crate::relay`]; null if it has none)
 //! - `GET  /api/lights`               → `[{"name": "driveway_lights", "on": true|false|null, "online": true, "camera": "front"}, ...]`
 //!   (`on` is null until the plug has been read; `camera` is the camera
 //!   that shows what the light lights, or null)
@@ -42,7 +47,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{ConnectInfo, Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -79,7 +84,25 @@ struct Inner {
     /// In the order the app shows them.
     lights: Vec<Light>,
     status: StatusSource,
+    hub: HubInfo,
 }
+
+/// `GET /api/hub`: how the app reaches this hub from outside the home.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HubInfo {
+    /// [`crate::pairing::HubCa::id`]: names the hub's relay topics.
+    pub id: String,
+    /// The AWS IoT endpoint, if the relay is set up.
+    pub relay: Option<String>,
+}
+
+/// A door command whose `X-Sent-At` is further than this from the hub's
+/// clock isn't sent: one held up on the way never moves the door late.
+pub const COMMAND_MAX_AGE: Duration = Duration::from_secs(15);
+
+/// The header a door command carries: when the phone sent it, in unix
+/// milliseconds.
+pub const SENT_AT: &str = "x-sent-at";
 
 /// What `/api/status` reports from, besides the door and lights.
 pub struct StatusSource {
@@ -143,8 +166,16 @@ impl ApiState {
                 garage_door: None,
                 lights: Vec::new(),
                 status: StatusSource::default(),
+                hub: HubInfo::default(),
             }),
         }
+    }
+
+    pub fn with_hub(mut self, hub: HubInfo) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("set up before the state is shared")
+            .hub = hub;
+        self
     }
 
     pub fn with_status(mut self, status: StatusSource) -> Self {
@@ -182,7 +213,45 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/lights", get(lights))
         .route("/api/lights/{name}", post(switch_light))
         .route("/api/status", get(status))
+        .route("/api/hub", get(hub_info))
         .with_state(state)
+}
+
+async fn hub_info(State(state): State<ApiState>) -> Json<HubInfo> {
+    Json(state.inner.hub.clone())
+}
+
+/// Refuses a command whose `X-Sent-At` is missing or more than
+/// [`COMMAND_MAX_AGE`] from `now_ms`.
+fn check_sent_at(headers: &HeaderMap, now_ms: u64) -> Result<(), (StatusCode, String)> {
+    let Some(sent) = headers
+        .get(SENT_AT)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "The command has no X-Sent-At time. Update the app.".into(),
+        ));
+    };
+    let off = now_ms.abs_diff(sent);
+    if off > COMMAND_MAX_AGE.as_millis() as u64 {
+        let secs = off / 1000;
+        let message = if sent < now_ms {
+            format!("The command took {secs} s to reach the hub, so it wasn't sent.")
+        } else {
+            format!("The phone's clock is {secs} s ahead of the hub's, so the command wasn't sent.")
+        };
+        return Err((StatusCode::CONFLICT, message));
+    }
+    Ok(())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -304,10 +373,18 @@ struct Action {
     action: String,
 }
 
-async fn operate_garage_door(State(state): State<ApiState>, body: axum::body::Bytes) -> Response {
+async fn operate_garage_door(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
     let Some(door) = &state.inner.garage_door else {
         return no_door();
     };
+    if let Err((status, message)) = check_sent_at(&headers, now_ms()) {
+        warn!(door = %door.name, %message, "garage door command refused");
+        return error(status, message);
+    }
     let target = match serde_json::from_slice::<Action>(&body) {
         Ok(a) if a.action == "open" => Position::Open,
         Ok(a) if a.action == "close" => Position::Closed,

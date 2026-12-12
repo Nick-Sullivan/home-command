@@ -13,6 +13,8 @@
 //! - `ca.key`, `ca.pem`: the hub CA. The key never leaves the hub.
 //! - `phones.json`: the paired phones.
 //! - `pairing.json`: the code `hub pair` is waiting with, if any.
+//! - `relay.key`, `relay.pem`, `verification.json`: the relay's, see
+//!   [`crate::relay::certs`].
 //!
 //! `hub pair` runs as its own process beside the running hub, so the two
 //! share these files rather than memory. Each file is replaced whole.
@@ -55,6 +57,18 @@ fn now() -> u64 {
         .as_secs()
 }
 
+/// DER as PEM, 64 characters a line.
+fn pem(label: &str, der: &[u8]) -> String {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut out = format!("-----BEGIN {label}-----\n");
+    for line in b64.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
+        out.push('\n');
+    }
+    out.push_str(&format!("-----END {label}-----\n"));
+    out
+}
+
 /// What the phone signs with its key: proof it holds the key it sends.
 pub fn signed_message(code: &str) -> Vec<u8> {
     format!("homecommand-pair:{code}").into_bytes()
@@ -62,7 +76,7 @@ pub fn signed_message(code: &str) -> Vec<u8> {
 
 /// Replaces `path` whole (write then rename), readable only by the hub's
 /// user.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -149,6 +163,43 @@ impl HubCa {
 
     pub fn fingerprint(&self) -> String {
         fingerprint(&self.cert_der)
+    }
+
+    /// The hub's id for the relay: 16 hex digits of the CA's SHA-256. It
+    /// names the hub's MQTT topics and AWS IoT things, which want plain
+    /// characters (the [`fingerprint`] has `-` and `_`).
+    pub fn id(&self) -> String {
+        ring::digest::digest(&ring::digest::SHA256, &self.cert_der).as_ref()[..8]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// The CA certificate as PEM.
+    pub fn cert_pem(&self) -> String {
+        pem("CERTIFICATE", &self.cert_der)
+    }
+
+    /// A client certificate called `name` for the hub's own `key`: the one
+    /// the hub logs in to the relay with. Returns PEM.
+    pub fn sign_relay(&self, name: &str, key: &KeyPair) -> Result<String> {
+        let mut params = CertificateParams::default();
+        params.distinguished_name.push(DnType::CommonName, name);
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        Ok(params.signed_by(key, &self.issuer)?.pem())
+    }
+
+    /// AWS IoT's proof that whoever registers the CA holds its key: a
+    /// certificate whose common name is the account's registration code,
+    /// signed by the CA. Its own key is thrown away. Returns PEM.
+    pub fn sign_verification(&self, registration_code: &str) -> Result<String> {
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+        let mut params = CertificateParams::default();
+        params
+            .distinguished_name
+            .push(DnType::CommonName, registration_code);
+        Ok(params.signed_by(&key, &self.issuer)?.pem())
     }
 
     /// The HTTPS server config: a fresh certificate for the hub, signed by

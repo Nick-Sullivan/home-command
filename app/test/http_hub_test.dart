@@ -323,11 +323,16 @@ void main() {
         );
       }),
     );
+    final before = DateTime.now().millisecondsSinceEpoch;
     final door = await hub.moveGarageDoor(DoorPosition.closed);
     expect(door.position, DoorPosition.closed);
     expect(sent.method, 'POST');
     expect(sent.url.path, '/api/garage-door');
     expect(jsonDecode(sent.body), {'action': 'close'});
+    // When it was sent, so the hub can refuse a late one.
+    final sentAt = int.parse(sent.headers['X-Sent-At']!);
+    expect(sentAt, greaterThanOrEqualTo(before));
+    expect(sentAt, lessThanOrEqualTo(DateTime.now().millisecondsSinceEpoch));
   });
 
   test('a door that didn\'t get there passes on the hub\'s message', () async {

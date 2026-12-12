@@ -9,6 +9,7 @@ pub mod go2rtc;
 pub mod kasa;
 pub mod meross;
 pub mod pairing;
+pub mod relay;
 pub mod status;
 pub mod tls;
 pub mod vision;

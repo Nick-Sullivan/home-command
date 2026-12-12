@@ -85,6 +85,29 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Reaching the hub from outside the home, through AWS IoT Core.
+    Remote {
+        #[command(subcommand)]
+        command: RemoteCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum RemoteCommand {
+    /// Print, as JSON, what terraform/remote needs from this hub: its id,
+    /// its CA, the CA's verification certificate for the AWS account's
+    /// registration code, and the hub's relay certificate (made with its key
+    /// the first time). Certificates only, nothing secret.
+    /// terraform/remote/apply.ps1 runs it.
+    Certs {
+        /// From `aws iot get-registration-code`.
+        #[arg(long)]
+        registration_code: String,
+    },
+    /// Check the relay end to end: log in to AWS IoT with a test
+    /// certificate from the hub CA, open a tunnel to the hub and ask its
+    /// /api/health. The hub must be running with [remote] set. Only reads.
+    Probe,
 }
 
 #[derive(Subcommand)]
@@ -185,7 +208,64 @@ async fn main() -> Result<()> {
         Command::Phones => list_phones(&cli.state),
         Command::Unpair { name } => unpair(&cli.state, &name),
         Command::Go2rtcConfig { output } => write_go2rtc_config(&config, &output),
+        Command::Remote { command } => run_remote(&config, &cli.state, command).await,
     }
+}
+
+async fn run_remote(
+    config: &Config,
+    state_dir: &std::path::Path,
+    command: RemoteCommand,
+) -> Result<()> {
+    let ca = HubCa::load(state_dir)?;
+    match command {
+        RemoteCommand::Certs { registration_code } => {
+            let certs = hub::relay::certs::for_aws(state_dir, &ca, registration_code.trim())?;
+            println!("{}", serde_json::to_string_pretty(&certs)?);
+            Ok(())
+        }
+        RemoteCommand::Probe => probe_relay(config, state_dir, &ca).await,
+    }
+}
+
+async fn probe_relay(config: &Config, state_dir: &std::path::Path, ca: &HubCa) -> Result<()> {
+    use hub::relay::{certs, client, mqtt};
+    let Some(endpoint) = &config.remote.endpoint else {
+        bail!("no [remote] endpoint in hub.toml: run terraform/remote/apply.ps1");
+    };
+    let (chain, key, client_id) = certs::probe_identity(state_dir, ca)?;
+    let hub_id = ca.id();
+    println!("Connecting to {endpoint} as {client_id}...");
+    let started = std::time::Instant::now();
+    let options = mqtt::aws_options(endpoint, config.remote.port, &client_id, chain, key)?;
+    // The first connection with a new certificate is dropped while IoT Core
+    // provisions it.
+    let relay = client::RelayClient::connect(options, &hub_id, &client_id, 3).await?;
+    println!("Connected in {:?}. Asking the hub...", started.elapsed());
+    let asked = std::time::Instant::now();
+    let (status, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        client::request(
+            relay.open(),
+            ca.cert_der(),
+            None,
+            "GET",
+            "/api/health",
+            &[],
+            "",
+        ),
+    )
+    .await
+    .context("no answer through the relay in 20 s: is the hub running with [remote] set?")??;
+    println!(
+        "The hub answered {status} {} in {:?}, through the relay.",
+        body.trim(),
+        asked.elapsed()
+    );
+    if status != 200 {
+        bail!("expected 200");
+    }
+    Ok(())
 }
 
 fn write_go2rtc_config(config: &Config, output: &std::path::Path) -> Result<()> {
@@ -558,6 +638,53 @@ async fn stream_events(client: &DahuaClient, record: Option<PathBuf>) -> Result<
     Ok(())
 }
 
+/// Starts the relay if hub.toml has a `[remote]` endpoint and the relay
+/// certificate exists; returns whether it started. Without it the hub works
+/// as before, on the LAN only.
+fn start_relay(
+    config: &Config,
+    state_dir: &std::path::Path,
+    pairing: &Pairing,
+    tls_port: u16,
+    bus: &EventBus,
+) -> bool {
+    use hub::relay::{certs, mqtt, tunnel};
+    let Some(endpoint) = &config.remote.endpoint else {
+        return false;
+    };
+    let ca = pairing.ca();
+    let options = certs::identity(state_dir, ca).and_then(|(chain, key)| {
+        mqtt::aws_options(
+            endpoint,
+            config.remote.port,
+            &certs::client_id(&ca.id()),
+            chain,
+            key,
+        )
+    });
+    let options = match options {
+        Ok(o) => o,
+        Err(e) => {
+            warn!("the relay is off: {e:#}");
+            return false;
+        }
+    };
+    info!(%endpoint, hub = %ca.id(), "relay");
+    // The phones' listener, on localhost unless it listens on one address.
+    let ip = match config.api.listen_tls.parse::<std::net::SocketAddr>() {
+        Ok(addr) if !addr.ip().is_unspecified() => addr.ip(),
+        _ => std::net::Ipv4Addr::LOCALHOST.into(),
+    };
+    let target = std::net::SocketAddr::new(ip, tls_port);
+    tokio::spawn(mqtt::run(
+        ca.id(),
+        options,
+        tunnel::TunnelOptions::new(target),
+        bus.clone(),
+    ));
+    true
+}
+
 async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
     if config.dahua.is_empty() && config.meross.is_empty() && config.kasa.is_empty() {
         bail!("no devices configured");
@@ -608,8 +735,13 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
     );
     let tls_listener = hub::tls::TlsListener::new(tls_listener, ca.server_config()?)?;
     let pairing = std::sync::Arc::new(Pairing::new(state_dir.to_path_buf(), ca));
-    let mut state = ApiState::new(config.camera_names(), &config.api.go2rtc).with_status(
-        hub::api::StatusSource {
+    let relay = start_relay(config, state_dir, &pairing, port, &bus);
+    let mut state = ApiState::new(config.camera_names(), &config.api.go2rtc)
+        .with_hub(hub::api::HubInfo {
+            id: pairing.ca().id(),
+            relay: relay.then(|| config.remote.endpoint.clone()).flatten(),
+        })
+        .with_status(hub::api::StatusSource {
             board,
             devices: config
                 .dahua
@@ -617,6 +749,7 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
                 .map(|d| d.name.clone())
                 .chain(config.meross.iter().map(|d| d.name.clone()))
                 .chain(config.kasa.iter().map(|p| p.name.clone()))
+                .chain(relay.then(|| hub::relay::mqtt::DEVICE.to_string()))
                 .collect(),
             no_video: config
                 .dahua
@@ -626,8 +759,7 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
                 .map(|(name, _)| name.clone())
                 .collect(),
             started: std::time::Instant::now(),
-        },
-    );
+        });
     if let Some(door) = config.meross.first() {
         let client = std::sync::Arc::new(MerossClient::from_config(door)?);
         let status = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));

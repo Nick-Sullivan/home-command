@@ -19,6 +19,7 @@ qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rcgen = "0.14.12"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 ring = "0.17"
+rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }
 rustfft = "6"
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1", features = ["derive"] }
@@ -30,3 +31,8 @@ toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
+webpki-roots = "1"
+
+[dev-dependencies]
+# A plain-TCP MQTT broker for the relay test (tests/relay.rs).
+rumqttd = { version = "0.20", default-features = false }

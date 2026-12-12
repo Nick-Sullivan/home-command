@@ -122,7 +122,12 @@ class HttpHub implements Hub {
     final body = await _send(
       () => _client.post(
         _uri('/api/garage-door'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          // The hub refuses a command that took too long to arrive, so one
+          // held up on the way never moves the door late.
+          'X-Sent-At': '${DateTime.now().millisecondsSinceEpoch}',
+        },
         body: jsonEncode({'action': action}),
       ),
       // The hub answers once the door gets there: its 30 s travel time

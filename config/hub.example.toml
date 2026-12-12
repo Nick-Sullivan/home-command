@@ -63,6 +63,12 @@ host = "192.168.1.40"     # give it a DHCP reservation
 # listen_tls = "0.0.0.0:8443"      # for paired phones, on the LAN
 # go2rtc = "http://127.0.0.1:1984" # go2rtc's own API, kept on localhost
 
+# Reaching the hub from outside the home, through AWS IoT Core. Off unless
+# set; terraform/remote/apply.ps1 fills it in.
+# [remote]
+# endpoint = "abc123-ats.iot.ap-southeast-2.amazonaws.com"
+# port = 443
+
 # What the app shows when it finds this hub on the network (mDNS,
 # `_homecommand._tcp`). Defaults to the computer's name.
 # [hub]

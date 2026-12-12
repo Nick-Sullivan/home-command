@@ -33,6 +33,29 @@ pub struct Config {
     pub hub: HubConfig,
     #[serde(default)]
     pub deploy: DeployConfig,
+    #[serde(default)]
+    pub remote: RemoteConfig,
+}
+
+/// The relay that reaches the hub from outside the home (AWS IoT Core). Off
+/// unless `endpoint` is set; `terraform/remote/apply.ps1` sets it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RemoteConfig {
+    /// The AWS account's IoT data endpoint, e.g.
+    /// `abc123-ats.iot.ap-southeast-2.amazonaws.com`.
+    pub endpoint: Option<String>,
+    /// 443 (with ALPN, open on almost every network) or 8883.
+    pub port: u16,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            port: 443,
+        }
+    }
 }
 
 /// Where a Pi gets its releases. The hub doesn't use it: the Pi's updater

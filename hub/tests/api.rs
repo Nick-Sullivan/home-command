@@ -244,10 +244,23 @@ async fn door_known(hub: &str) -> GarageDoorView {
     panic!("door state never known");
 }
 
-fn action(hub: &str, action: &str) -> reqwest::RequestBuilder {
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// A door command sent `age_ms` ago (negative: from a clock that's ahead).
+fn action_sent(hub: &str, action: &str, age_ms: i64) -> reqwest::RequestBuilder {
     reqwest::Client::new()
         .post(format!("{hub}/api/garage-door"))
+        .header(hub::api::SENT_AT, (now_ms() - age_ms).to_string())
         .json(&json!({ "action": action }))
+}
+
+fn action(hub: &str, action: &str) -> reqwest::RequestBuilder {
+    action_sent(hub, action, 0)
 }
 
 #[tokio::test]
@@ -343,6 +356,60 @@ async fn already_closed_sends_nothing_and_bad_actions_are_400() {
     assert_eq!(resp.status(), 200);
     assert_eq!(fake.sets.load(Ordering::SeqCst), 0);
     assert_eq!(action(&hub, "toggle").send().await.unwrap().status(), 400);
+}
+
+#[tokio::test]
+async fn a_late_or_untimed_command_is_refused_and_sends_nothing() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    door_known(&hub).await;
+
+    let untimed = reqwest::Client::new()
+        .post(format!("{hub}/api/garage-door"))
+        .json(&json!({ "action": "open" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(untimed.status(), 400);
+
+    let late = action_sent(&hub, "open", 20_000).send().await.unwrap();
+    assert_eq!(late.status(), 409);
+    let body: Value = late.json().await.unwrap();
+    assert!(
+        body["error"].as_str().unwrap().contains("took 20 s"),
+        "{body}"
+    );
+
+    let ahead = action_sent(&hub, "open", -20_000).send().await.unwrap();
+    assert_eq!(ahead.status(), 409);
+    let body: Value = ahead.json().await.unwrap();
+    assert!(body["error"].as_str().unwrap().contains("ahead"), "{body}");
+
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 0);
+
+    // A little skew either way is fine.
+    let skewed = action_sent(&hub, "open", 5_000).send().await.unwrap();
+    assert_eq!(skewed.status(), 200);
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn hub_info_says_the_relay() {
+    let state = ApiState::new(vec![], nowhere().await).with_hub(hub::api::HubInfo {
+        id: "0123456789abcdef".into(),
+        relay: Some("example-ats.iot.ap-southeast-2.amazonaws.com".into()),
+    });
+    let url = start(hub::api::router(state)).await;
+    let body: Value = reqwest::get(format!("{url}/api/hub"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        body,
+        json!({"id": "0123456789abcdef", "relay": "example-ats.iot.ap-southeast-2.amazonaws.com"})
+    );
 }
 
 #[tokio::test]

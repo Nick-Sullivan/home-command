@@ -101,9 +101,7 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
       children: [
         AspectRatio(
           key: const ValueKey(('garage-door', 'camera')),
-          // The shape of the camera's substream (352x288), which is what
-          // go2rtc streams: no bars at the sides.
-          aspectRatio: 352 / 288,
+          aspectRatio: substreamAspectRatio,
           child: StreamView(player: player),
         ),
         Expanded(

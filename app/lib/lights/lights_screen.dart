@@ -115,7 +115,7 @@ class _LightsScreenState extends State<LightsScreen> {
       children: [
         AspectRatio(
           key: const ValueKey(('lights', 'camera')),
-          aspectRatio: 16 / 9,
+          aspectRatio: substreamAspectRatio,
           child: StreamView(player: player),
         ),
         Expanded(child: list),

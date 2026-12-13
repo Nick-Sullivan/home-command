@@ -54,6 +54,10 @@ The pieces:
 .\terraform\remote\apply.ps1          # create it and point the hub at it
 ```
 
+Both ends keep an outbound connection to IoT Core. The hub logs in with its own relay certificate registered by Terraform. The phone logs in with a certificate from pairing.
+
+Video doesn't go through the relay, it's setup through the relay and sent via go2rtc.
+
 ### Pair or remove a phone
 
 ```powershell

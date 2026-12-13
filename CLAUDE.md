@@ -16,7 +16,12 @@ Everything runs **on this Windows laptop** on the home Wi-Fi; no Pi yet. Device 
 
 **Pi deploy** (`deploy/README.md`, rewritten 2026-12-10): headless and replaceable. Stock Pi OS Lite plus `deploy/pi/prepare-sd.ps1` (PowerShell), which writes the Wi-Fi and `hub.toml` onto the card for cloud-init. The Pi installs new GitHub releases itself (`deploy/pi/update.sh` on a 5-minute timer, rolling back if `/api/health` fails). Pushing a `v*` tag builds a release (`.github/workflows/release.yml`). Releases never carry `hub.toml`; `deploy/pi/push-config.ps1` sends it over SSH (`apply-config.sh` on the Pi validates it with the installed hub and rolls back if the hub doesn't start). The Pi is `hub.local`. **Status page** at `http://hub.local/` (`deploy/pi/status/server.py`, Python stdlib, port 80): installed from the card and started first on first boot, so it shows setup progress long before the hub exists, then the hub's `/api/status` and the Pi's health. Checked on a Pi 3 (2026-12-12): the card, Wi-Fi, SSH and the status page work (page up about 2 minutes after power-on). The Pi has no clock battery, so ages on the page come from the time since boot. The hub runs on the Pi (the user, 2026-12-12).
 
-**Not yet:** IoT Core/remote (phases 5–6), alerts, motion detection (deliberately not built).
+**Remote access** (phases 5–6, 2026-12-13; `hub/src/relay/`, `terraform/remote/`, `app/.../HubRelay.kt`, `app/lib/hub/routed_hub.dart`):
+- **How it works:** AWS IoT Core is a blind byte pipe carrying the phone's existing mTLS connection end to end. The phone logs in with its paired certificate, which JITP registers on the hub's CA. The app uses the home address if it answers within 1.5 s, and the relay otherwise. Garage commands carry `X-Sent-At`, and the hub refuses any more than 15 s old. Video only sets up through the relay, then goes peer to peer using STUN (go2rtc on random UDP ports).
+- **Checked on the phone over PIA (v0.3.2):** lights and live camera video both worked.
+- **How video connects:** the app logs it as `stream <camera>: connected <local> -> <remote> (<protocol>)` (`app/lib/video/ice_log.dart`). A failed start logs the candidate types each side offered. Over PIA and over mobile data (2026-12-13), every camera connected `srflx -> srflx (udp)`, with no TURN needed. Decide on TURN only if a network fails.
+
+**Not yet:** alerts, motion detection (deliberately not built).
 
 ## Next
 Phase 1 is done apart from its monitoring (alert after N failed polls). Later, not now: biometric confirmation before opening. Ask the user which phase to take next.
@@ -103,7 +108,7 @@ Build my own Google Home–style system: an Android app (I'm an experienced Andr
 [Dahua]  <-CGI/RTSP->  ├─ [Pi hub: drivers + event bus + API + go2rtc]
                        │        │ persistent outbound MQTT (mTLS X.509)
                        │        v
-                       │   [AWS IoT Core] <-MQTT/WSS (Cognito)-> [Android app]
+                       │   [AWS IoT Core] <-MQTT/TLS (paired cert, JITP)-> [Android app]
                        │
                        └── WebRTC media: hub <-> phone directly (STUN; TURN fallback)
 ```
@@ -112,7 +117,7 @@ Build my own Google Home–style system: an Android app (I'm an experienced Andr
 - **Push, not polling:** the hub subscribes to `hubs/<id>/cmd` over a persistent MQTT connection. IoT Core pushes commands instantly. Keep-alive pings every 30–60 s, auto-reconnect with backoff.
 - **Commands carry timestamps** and the hub rejects stale ones, so a garage "open" queued while offline never runs late.
 - **IoT Core features used:** Things (one per hub), per-hub X.509 certs, policies scoped with `${iot:Connection.Thing.ThingName}`, Device Shadow (last-known and desired state), Rules engine (e.g. event → Lambda → FCM), fleet provisioning (claim cert → unique cert), lifecycle connect/disconnect events.
-- IoT Core terminates TLS, so for a blind relay, **encrypt payloads end to end** with keys exchanged during pairing (libsodium or Noise).
+- IoT Core terminates TLS, so payloads must be encrypted end to end. **As built (2026-12-13):** the relay tunnels the phone's own mTLS connection to the hub. That gives end-to-end encryption without libsodium or Noise. JITP registers phones by their paired certificates, so the app has no Cognito, no AWS SDK and no AWS keys. The relay doesn't use Device Shadow or fleet provisioning.
 - **Pairing:** on first boot the hub generates its own CA and ID and shows a QR code (hub ID, CA fingerprint, one-time code). The app discovers the hub via mDNS (`_homecommand._tcp`; discovery is already built, see `hub/src/discovery.rs`), generates a key pair in the Android Keystore, and sends a CSR with the code. The hub signs a client cert and the app pins the hub CA. Per-phone revocation.
 - **At home:** the app talks to the hub on the LAN directly. WebRTC finds LAN candidates automatically.
 - **App UX:** biometric confirmation before opening the garage. **Linked devices** in the hub config (`garage_door → camera: garage_cam, region: {...}`), so tapping close also starts that camera's stream (start WebRTC setup at the same time as sending the command).

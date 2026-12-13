@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../hub/hub.dart';
+import 'ice_log.dart';
 
 enum StreamState { connecting, playing, failed }
 
@@ -44,6 +45,10 @@ class WebRtcStreamPlayer extends StreamPlayer {
   Timer? _timeout;
   bool _disposed = false;
 
+  /// Candidate types in this attempt's offer and answer, for the log.
+  String? _offered;
+  String? _answered;
+
   StreamState _state = StreamState.connecting;
   String? _error;
 
@@ -70,6 +75,7 @@ class WebRtcStreamPlayer extends StreamPlayer {
   Future<void> start() async {
     _timeout?.cancel();
     await _closePeer();
+    _offered = _answered = null;
     _set(StreamState.connecting);
     try {
       final renderer = RTCVideoRenderer();
@@ -84,7 +90,15 @@ class WebRtcStreamPlayer extends StreamPlayer {
         _timeout?.cancel();
         _set(StreamState.playing);
       };
-      _timeout = Timer(_startTimeout, () => _fail('No video from the camera.'));
+      _timeout = Timer(_startTimeout, () {
+        // What each side offered: with no pair in common, these say
+        // whether a TURN server would have helped.
+        debugPrint(
+          'stream $_camera: no video; phone offered ${_offered ?? 'nothing'}, '
+          'go2rtc ${_answered ?? 'no answer'}',
+        );
+        _fail('No video from the camera.');
+      });
 
       // STUN for away from home: the phone learns its public address, as
       // go2rtc does its own (config/go2rtc.yaml), so the two can reach
@@ -101,6 +115,9 @@ class WebRtcStreamPlayer extends StreamPlayer {
         }
       };
       pc.onConnectionState = (s) {
+        if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+          _logPair(pc);
+        }
         if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
             s == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
           _fail('Lost the video.');
@@ -130,12 +147,14 @@ class WebRtcStreamPlayer extends StreamPlayer {
       );
       final offer = await pc.getLocalDescription();
       if (_disposed || pc != _pc || offer == null) return;
+      _offered = candidateTypes(offer.sdp ?? '');
 
       final answer = await _hub.answer(_camera, (
         type: offer.type ?? 'offer',
         sdp: offer.sdp ?? '',
       ));
       if (_disposed || pc != _pc) return;
+      _answered = candidateTypes(answer.sdp);
       await pc.setRemoteDescription(
         RTCSessionDescription(answer.sdp, answer.type),
       );
@@ -144,6 +163,17 @@ class WebRtcStreamPlayer extends StreamPlayer {
     } catch (e) {
       _fail("Couldn't start the video.");
       debugPrint('stream $_camera: $e');
+    }
+  }
+
+  /// Logs how the video connected (see [chosenPair]): the data for deciding
+  /// on a TURN server.
+  Future<void> _logPair(RTCPeerConnection pc) async {
+    try {
+      final pair = chosenPair(await pc.getStats());
+      debugPrint('stream $_camera: connected ${pair ?? '(pair unknown)'}');
+    } catch (e) {
+      debugPrint('stream $_camera: no stats: $e');
     }
   }
 

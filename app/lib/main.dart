@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'home/home_screen.dart';
+import 'home/launch_shortcuts.dart';
 import 'hub/hub_finder.dart';
 import 'hub/hub_tls.dart';
 import 'hub/routed_hub.dart';
@@ -18,6 +19,7 @@ Future<void> main() async {
   // -d '<the link hub pair prints>'.
   final startLink = kDebugMode ? await takeStartLink() : null;
   final network = networkChanges();
+  final shortcuts = await launchShortcuts(startScreen: settings.startScreen);
   // One per hub: the screens ask again on every settings change, and each
   // one listens for network changes.
   (String, String, RoutedHub)? last;
@@ -46,6 +48,7 @@ Future<void> main() async {
       playerFor: WebRtcStreamPlayer.new,
       finder: BonsoirHubFinder(),
       scan: scanPairingCode,
+      shortcuts: shortcuts,
       startLink: startLink,
     ),
   );
@@ -59,6 +62,7 @@ class MyApp extends StatelessWidget {
     required this.playerFor,
     required this.finder,
     required this.scan,
+    required this.shortcuts,
     this.startLink,
   });
 
@@ -73,6 +77,9 @@ class MyApp extends StatelessWidget {
 
   /// Scans a pairing code with the camera; swapped for a fake in tests.
   final Future<String?> Function(BuildContext context) scan;
+
+  /// Screens the launcher's shortcuts ask for; driven directly in tests.
+  final LaunchShortcuts shortcuts;
 
   /// A pairing link the app was started with (debug builds).
   final String? startLink;
@@ -123,14 +130,15 @@ class MyApp extends StatelessWidget {
             key: ValueKey((address, pin)),
             hub: hubAt(address, pin),
             playerFor: playerFor,
-            onOpenHubSettings: () => _openHubSettings(context),
+            shortcuts: shortcuts,
+            onOpenSettings: () => _openSettings(context),
           );
         },
       ),
     );
   }
 
-  void _openHubSettings(BuildContext context) {
+  void _openSettings(BuildContext context) {
     final navigator = Navigator.of(context);
     navigator.push(
       MaterialPageRoute<void>(
@@ -139,6 +147,7 @@ class MyApp extends StatelessWidget {
           hubAt: hubAt,
           finder: finder,
           scan: scan,
+          isSettings: true,
           onConnected: navigator.pop,
         ),
       ),

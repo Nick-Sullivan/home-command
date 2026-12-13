@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The launcher shortcuts (xml/shortcuts.xml), named as the Home tiles. -->
+    <string name="shortcut_garage_door">Garage door</string>
+    <string name="shortcut_lights">Lights</string>
+    <string name="shortcut_cameras">Cameras</string>
+</resources>

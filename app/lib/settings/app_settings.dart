@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../home/launch_shortcuts.dart';
+
 /// Choices that outlast a session. Every change is saved straight away.
 class AppSettings extends ChangeNotifier {
   AppSettings(this._prefs);
@@ -42,6 +44,23 @@ class AppSettings extends ChangeNotifier {
     _prefs.setString(_hubNameKey, name);
     _prefs.setString(_hubAddressKey, address);
     _prefs.setString(_hubPinKey, pin);
+    notifyListeners();
+  }
+
+  static const _startScreenKey = 'startScreen';
+
+  /// The screen the app opens to over Home, by its [HomeShortcut.id];
+  /// null for Home itself.
+  HomeShortcut? get startScreen =>
+      HomeShortcut.byId(_prefs.getString(_startScreenKey));
+
+  set startScreen(HomeShortcut? screen) {
+    if (screen == startScreen) return;
+    if (screen == null) {
+      _prefs.remove(_startScreenKey);
+    } else {
+      _prefs.setString(_startScreenKey, screen.id);
+    }
     notifyListeners();
   }
 

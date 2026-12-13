@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:home_command/hub/hub.dart';
 import 'package:home_command/hub/hub_finder.dart';
+import 'package:home_command/home/launch_shortcuts.dart';
 import 'package:home_command/main.dart';
 import 'package:home_command/settings/app_settings.dart';
 import 'package:home_command/video/stream_player.dart';
@@ -172,6 +174,7 @@ class _FakeFinder implements HubFinder {
 late Map<String, _FakeHub> _hubs;
 late List<_FakePlayer> _players;
 late _FakeFinder _finder;
+late LaunchShortcuts _shortcuts;
 
 /// The fake hub at [address], to set up or inspect.
 _FakeHub _hub(String address) =>
@@ -189,6 +192,7 @@ Future<AppSettings> _pumpApp(
   WidgetTester tester, {
   Map<String, Object> saved = const {},
   String? startLink,
+  HomeShortcut? startedFrom,
 }) async {
   tester.view.physicalSize = const Size(1080, 2220);
   tester.view.devicePixelRatio = 2.75;
@@ -197,6 +201,9 @@ Future<AppSettings> _pumpApp(
   _players = [];
   _finder = _FakeFinder();
   _scanned = null;
+  _shortcuts = LaunchShortcuts();
+  addTearDown(_shortcuts.dispose);
+  if (startedFrom != null) _shortcuts.open(startedFrom);
   SharedPreferences.setMockInitialValues(saved);
   final settings = await AppSettings.open();
   addTearDown(settings.dispose);
@@ -206,6 +213,7 @@ Future<AppSettings> _pumpApp(
       hubAt: _hubAt,
       finder: _finder,
       scan: (_) async => _scanned,
+      shortcuts: _shortcuts,
       startLink: startLink,
       playerFor: (hub, camera) {
         final player = _FakePlayer(camera);
@@ -588,6 +596,38 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('its launcher shortcut opens it, and never moves the door', (
+      tester,
+    ) async {
+      await _pumpApp(
+        tester,
+        saved: saved,
+        startedFrom: HomeShortcut.garageDoor,
+      );
+      final hub = _hub('192.168.1.10:8080');
+      expect(stateText(tester), 'Closed');
+      expect(buttonText(tester), 'Open');
+      expect(hub.moves, isEmpty);
+      // Back goes Home, as from its tile.
+      await leave(tester);
+      expect(find.text('Home'), findsOneWidget);
+    });
+
+    testWidgets('its shortcut, tapped on another screen, opens it from Home', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved);
+      final hub = _hub('192.168.1.10:8080');
+      await tester.tap(_homeTile('lights'));
+      await tester.pumpAndSettle();
+      _shortcuts.open(HomeShortcut.garageDoor);
+      await tester.pumpAndSettle();
+      expect(stateText(tester), 'Closed');
+      expect(hub.moves, isEmpty);
+      await leave(tester);
+      expect(find.text('Home'), findsOneWidget);
+    });
+
     testWidgets('shows Closed with an Open button', (tester) async {
       await openDoor(tester);
       expect(find.text('Garage door'), findsWidgets);
@@ -942,6 +982,7 @@ void main() {
         hubAt: _hubAt,
         finder: _FakeFinder(),
         scan: (_) async => null,
+        shortcuts: LaunchShortcuts(),
         playerFor: (hub, camera) {
           final player = _FakePlayer(camera);
           _players.add(player);
@@ -960,7 +1001,50 @@ void main() {
     expect(find.text('Garage'), findsOneWidget);
   });
 
-  group('the Hub screen', () {
+  group('the Settings screen', () {
+    const saved = {'hubAddress': '192.168.1.10:8443', 'hubPin': _pin};
+    Set<String> startScreen(WidgetTester tester) => tester
+        .widget<SegmentedButton<String>>(
+          find.byKey(const ValueKey('start-screen')),
+        )
+        .selected;
+
+    testWidgets('has the hub, then the start screen, Home at first', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Start screen')).dy,
+        greaterThan(tester.getTopLeft(find.text('Scan pairing code')).dy),
+      );
+      expect(startScreen(tester), {'home'});
+    });
+
+    testWidgets('choosing a start screen saves it; Home clears it', (
+      tester,
+    ) async {
+      final settings = await _pumpApp(tester, saved: saved);
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Garage door'));
+      await tester.pumpAndSettle();
+      expect(settings.startScreen, HomeShortcut.garageDoor);
+      expect(startScreen(tester), {'garage-door'});
+      await tester.tap(find.text('Home').last);
+      await tester.pumpAndSettle();
+      expect(settings.startScreen, isNull);
+      expect(startScreen(tester), {'home'});
+    });
+
+    testWidgets('first-run pairing has no start screen', (tester) async {
+      await _pumpApp(tester);
+      expect(find.widgetWithText(AppBar, 'Hub'), findsOneWidget);
+      expect(find.text('Start screen'), findsNothing);
+    });
+
     testWidgets('shows the paired hub, and only a way to pair again', (
       tester,
     ) async {
@@ -1013,6 +1097,55 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+  });
+
+  group('starting', () {
+    const channel = MethodChannel('homecommand/shortcuts');
+
+    /// Starts as if `ShortcutChannel.kt` had [shortcut] from the launcher.
+    Future<HomeShortcut?> startWith(
+      WidgetTester tester,
+      String? shortcut, {
+      HomeShortcut? startScreen,
+    }) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'take' ? shortcut : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final shortcuts = await launchShortcuts(startScreen: startScreen);
+      addTearDown(shortcuts.dispose);
+      return shortcuts.take();
+    }
+
+    testWidgets('opens the start screen', (tester) async {
+      expect(
+        await startWith(tester, null, startScreen: HomeShortcut.lights),
+        HomeShortcut.lights,
+      );
+    });
+
+    testWidgets('a launcher shortcut wins over the start screen', (
+      tester,
+    ) async {
+      expect(
+        await startWith(
+          tester,
+          'garage-door',
+          startScreen: HomeShortcut.lights,
+        ),
+        HomeShortcut.garageDoor,
+      );
+    });
+
+    testWidgets('with neither, stays on Home', (tester) async {
+      expect(await startWith(tester, null), isNull);
     });
   });
 }

@@ -5,22 +5,66 @@ import '../garage/garage_door_screen.dart';
 import '../hub/hub.dart';
 import '../lights/lights_screen.dart';
 import '../video/stream_player.dart';
+import 'launch_shortcuts.dart';
 
 /// The first screen: one tile per thing the hub looks after. New features
-/// get a tile here.
-class HomeScreen extends StatelessWidget {
+/// get a tile here, and a launcher shortcut if it's worth one
+/// (res/xml/shortcuts.xml).
+class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.hub,
     required this.playerFor,
-    required this.onOpenHubSettings,
+    required this.shortcuts,
+    required this.onOpenSettings,
   });
 
   final Hub hub;
   final StreamPlayerFactory playerFor;
-  final VoidCallback onOpenHubSettings;
 
-  void _push(BuildContext context, Widget screen) {
+  /// Screens the launcher's shortcuts ask for.
+  final LaunchShortcuts shortcuts;
+  final VoidCallback onOpenSettings;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    widget.shortcuts.addListener(_openShortcut);
+    // One the app was started with, before Home existed.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openShortcut());
+  }
+
+  @override
+  void dispose() {
+    widget.shortcuts.removeListener(_openShortcut);
+    super.dispose();
+  }
+
+  void _openShortcut() {
+    if (!mounted) return;
+    final shortcut = widget.shortcuts.take();
+    if (shortcut == null) return;
+    // From Home, as if its tile were tapped.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _open(shortcut);
+  }
+
+  void _open(HomeShortcut shortcut) {
+    final hub = widget.hub;
+    final playerFor = widget.playerFor;
+    final screen = switch (shortcut) {
+      HomeShortcut.cameras => CameraList(hub: hub, playerFor: playerFor),
+      HomeShortcut.garageDoor => GarageDoorScreen(
+        hub: hub,
+        playerFor: playerFor,
+      ),
+      HomeShortcut.lights => LightsScreen(hub: hub, playerFor: playerFor),
+    };
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
   }
 
@@ -31,9 +75,9 @@ class HomeScreen extends StatelessWidget {
         title: const Text('Home'),
         actions: [
           IconButton(
-            tooltip: 'Hub',
+            tooltip: 'Settings',
             icon: const Icon(Icons.settings),
-            onPressed: onOpenHubSettings,
+            onPressed: widget.onOpenSettings,
           ),
         ],
       ),
@@ -47,24 +91,19 @@ class HomeScreen extends StatelessWidget {
             key: const ValueKey(('home', 'cameras')),
             icon: Icons.videocam_outlined,
             label: 'Cameras',
-            onTap: () =>
-                _push(context, CameraList(hub: hub, playerFor: playerFor)),
+            onTap: () => _open(HomeShortcut.cameras),
           ),
           _Tile(
             key: const ValueKey(('home', 'garage-door')),
             icon: Icons.garage_outlined,
             label: 'Garage door',
-            onTap: () => _push(
-              context,
-              GarageDoorScreen(hub: hub, playerFor: playerFor),
-            ),
+            onTap: () => _open(HomeShortcut.garageDoor),
           ),
           _Tile(
             key: const ValueKey(('home', 'lights')),
             icon: Icons.lightbulb_outline,
             label: 'Lights',
-            onTap: () =>
-                _push(context, LightsScreen(hub: hub, playerFor: playerFor)),
+            onTap: () => _open(HomeShortcut.lights),
           ),
         ],
       ),

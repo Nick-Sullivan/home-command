@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../home/launch_shortcuts.dart';
 import '../hub/hub.dart';
 import '../hub/hub_finder.dart';
 import '../hub/pairing_code.dart';
@@ -12,7 +13,8 @@ typedef HubAt = Hub Function(String address, String pin);
 
 /// The hub this phone is paired with, and pairing. A phone pairs by scanning
 /// the code `pair.ps1` shows; pairing again (e.g. after the hub's address
-/// changes) replaces the hub it had.
+/// changes) replaces the hub it had. Opened from Home it's Settings, with
+/// the start screen under the hub.
 class HubAddressScreen extends StatefulWidget {
   const HubAddressScreen({
     super.key,
@@ -20,9 +22,13 @@ class HubAddressScreen extends StatefulWidget {
     required this.hubAt,
     required this.finder,
     required this.scan,
+    this.isSettings = false,
     this.startLink,
     this.onConnected,
   });
+
+  /// Settings (from Home) rather than first-run pairing.
+  final bool isSettings;
 
   final AppSettings settings;
   final HubAt hubAt;
@@ -141,11 +147,13 @@ class _HubAddressScreenState extends State<HubAddressScreen> {
       ),
       null => null,
     };
+    final isSettings = widget.isSettings;
     return Scaffold(
-      appBar: AppBar(title: const Text('Hub')),
+      appBar: AppBar(title: Text(isSettings ? 'Settings' : 'Hub')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (isSettings) const _Heading('Hub'),
           if (settings.hasHub) ...[
             ListTile(
               key: const ValueKey('paired-hub'),
@@ -177,7 +185,57 @@ class _HubAddressScreenState extends State<HubAddressScreen> {
             ),
           ),
           if (error != null) ...[const SizedBox(height: 12), error],
+          if (isSettings) ...[
+            const SizedBox(height: 32),
+            const _Heading('Start screen'),
+            ListenableBuilder(
+              listenable: settings,
+              builder: (context, _) => SegmentedButton<String>(
+                key: const ValueKey('start-screen'),
+                showSelectedIcon: false,
+                // Tight enough that "Garage door" stays on one line.
+                style: const ButtonStyle(
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                ),
+                segments: const [
+                  ButtonSegment(value: 'home', label: Text('Home')),
+                  ButtonSegment(value: 'cameras', label: Text('Cameras')),
+                  ButtonSegment(
+                    value: 'garage-door',
+                    label: Text('Garage door'),
+                  ),
+                  ButtonSegment(value: 'lights', label: Text('Lights')),
+                ],
+                selected: {settings.startScreen?.id ?? 'home'},
+                onSelectionChanged: (chosen) =>
+                    settings.startScreen = HomeShortcut.byId(chosen.single),
+              ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+/// A section's name, as Android's settings show them.
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        text,
+        style: theme.textTheme.titleSmall?.copyWith(
+          color: theme.colorScheme.primary,
+        ),
       ),
     );
   }

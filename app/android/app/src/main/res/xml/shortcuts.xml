@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the launcher icon; assistants can find these by name too.
+     Each opens its screen as its Home tile does (ShortcutChannel.kt). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="garage-door"
+        android:shortcutShortLabel="@string/shortcut_garage_door">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.homecommand.app"
+            android:targetClass="com.homecommand.app.MainActivity">
+            <extra android:name="screen" android:value="garage-door" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="lights"
+        android:shortcutShortLabel="@string/shortcut_lights">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.homecommand.app"
+            android:targetClass="com.homecommand.app.MainActivity">
+            <extra android:name="screen" android:value="lights" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="cameras"
+        android:shortcutShortLabel="@string/shortcut_cameras">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.homecommand.app"
+            android:targetClass="com.homecommand.app.MainActivity">
+            <extra android:name="screen" android:value="cameras" />
+        </intent>
+    </shortcut>
+</shortcuts>

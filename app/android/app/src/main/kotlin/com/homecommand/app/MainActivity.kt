@@ -1,14 +1,17 @@
 package com.homecommand.app
 
+import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var network: NetworkWatch? = null
+    private var shortcuts: ShortcutChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        shortcuts = ShortcutChannel(flutterEngine.dartExecutor.binaryMessenger, intent)
         val tls = HubTls()
         tls.startLink = intent?.dataString
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HubTls.CHANNEL)
@@ -21,7 +24,14 @@ class MainActivity : FlutterActivity() {
         }.also { it.start() }
     }
 
+    // singleTop: a shortcut tapped while the app is open arrives here.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        shortcuts?.opened(intent)
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        shortcuts = null
         network?.stop()
         network = null
         super.cleanUpFlutterEngine(flutterEngine)

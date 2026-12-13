@@ -13,6 +13,7 @@ import java.security.SecureRandom
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 
@@ -38,6 +39,11 @@ class HubRelay(
     private val sockets: (pin: String) -> SSLSocketFactory,
     /** The phone's certificate (DER), if paired with the hub with [pin]. */
     private val certificate: (pin: String) -> ByteArray?,
+    /** IoT Core's port: 443 with ALPN, or 8883 without. */
+    private val mqttPort: Int,
+    private val alpn: Boolean,
+    /** Whether the relay's TLS session is for the host asked for. */
+    private val verifyHost: (String, SSLSession) -> Boolean,
 ) {
     private data class Target(val endpoint: String, val hubId: String, val pin: String)
 
@@ -100,6 +106,9 @@ class HubRelay(
         return RelayMqtt.connect(
             factory = sockets(t.pin),
             host = t.endpoint,
+            port = mqttPort,
+            alpn = alpn,
+            verifyHost = verifyHost,
             clientId = id,
             filter = "hc/${t.hubId}/t/$id/+/down",
             onMessage = ::deliver,

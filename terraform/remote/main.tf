@@ -43,4 +43,10 @@ locals {
   hub_thing = "${var.hub_id}-hub"
   # Every topic of this hub's tunnels (hub/src/relay/mqtt.rs).
   topics = "hc/${var.hub_id}/t"
+  # What the policy templates (policies/*.json.tftpl) are filled in with.
+  policy_vars = {
+    iot_arn   = local.iot_arn
+    hub_thing = local.hub_thing
+    topics    = local.topics
+  }
 }

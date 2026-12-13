@@ -9,7 +9,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
-import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
@@ -44,25 +44,30 @@ class RelayMqtt private constructor(
 
         /**
          * Connects as [clientId] and subscribes to [filter]. With
-         * just-in-time provisioning, IoT Core drops a new certificate's first
-         * connection while it registers it, so this tries [attempts] times.
+         * just-in-time provisioning, IoT Core drops a new certificate's
+         * connections while it registers it (its first two, a second apart,
+         * when last seen), so this tries [attempts] times.
          */
         fun connect(
             factory: SSLSocketFactory,
             host: String,
+            port: Int,
+            alpn: Boolean,
+            verifyHost: (String, SSLSession) -> Boolean,
             clientId: String,
             filter: String,
             onMessage: (String, ByteArray) -> Unit,
             onClosed: () -> Unit,
-            attempts: Int = 3,
+            attempts: Int = 5,
         ): RelayMqtt {
             var last: IOException? = null
+            val started = System.nanoTime()
             repeat(attempts) { attempt ->
                 if (attempt > 0) Thread.sleep(1_000)
                 try {
-                    val mqtt = RelayMqtt(tls(factory, host), onMessage, onClosed)
+                    val mqtt = RelayMqtt(tls(factory, host, port, alpn, verifyHost), onMessage, onClosed)
                     mqtt.handshake(clientId, filter)
-                    Log.i(TAG, "connected as $clientId")
+                    Log.i(TAG, "connected as $clientId in ${(System.nanoTime() - started) / 1_000_000} ms")
                     return mqtt
                 } catch (e: IOException) {
                     Log.w(TAG, "connect attempt ${attempt + 1} of $attempts failed: $e")
@@ -72,11 +77,16 @@ class RelayMqtt private constructor(
             throw last ?: IOException("couldn't connect to the relay")
         }
 
-        /** TLS to [host] on 443 with ALPN (Android 10+), or 8883 without. */
-        private fun tls(factory: SSLSocketFactory, host: String): SSLSocket {
-            val alpn = android.os.Build.VERSION.SDK_INT >= 29
+        /** TLS to [host]:[port], with IoT Core's ALPN if [alpn]. */
+        private fun tls(
+            factory: SSLSocketFactory,
+            host: String,
+            port: Int,
+            alpn: Boolean,
+            verifyHost: (String, SSLSession) -> Boolean,
+        ): SSLSocket {
             val raw = Socket()
-            raw.connect(InetSocketAddress(host, if (alpn) 443 else 8883), 10_000)
+            raw.connect(InetSocketAddress(host, port), 10_000)
             // Layered with the host name, so the handshake sends SNI.
             val socket = factory.createSocket(raw, host, raw.port, true) as SSLSocket
             if (alpn) {
@@ -86,7 +96,7 @@ class RelayMqtt private constructor(
             }
             socket.soTimeout = 15_000
             socket.startHandshake()
-            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, socket.session)) {
+            if (!verifyHost(host, socket.session)) {
                 socket.close()
                 throw IOException("the relay's certificate isn't for $host")
             }

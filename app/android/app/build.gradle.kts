@@ -50,6 +50,12 @@ android {
         }
     }
 
+    // The JVM unit tests (src/test) run without Android: its classes, such
+    // as Log, do nothing there.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         release {
             signingConfig = if (hasReleaseKeystore) {
@@ -63,4 +69,8 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

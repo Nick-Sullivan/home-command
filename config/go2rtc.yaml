@@ -22,4 +22,11 @@ ffmpeg:
   rtsp/wallclock: "-use_wallclock_as_timestamps 1 -fflags nobuffer -flags low_delay -timeout 5000000 -rtsp_transport tcp -i {input}"
 
 webrtc:
-  listen: ":8555"
+  # TCP on a fixed port; UDP on a random port per viewer. With one fixed UDP
+  # port go2rtc offers only its LAN address, so a phone away from home has
+  # nothing to reach. With its own ports it asks STUN for its public address
+  # too, and phone and Pi can punch through their routers without a port
+  # forward (unless both NATs are strict, which would need TURN).
+  listen: ":8555/tcp"
+  ice_servers:
+    - urls: [stun:stun.l.google.com:19302]

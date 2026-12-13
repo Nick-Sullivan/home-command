@@ -32,7 +32,3 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 webpki-roots = "1"
-
-[dev-dependencies]
-# A plain-TCP MQTT broker for the relay test (tests/relay.rs).
-rumqttd = { version = "0.20", default-features = false }

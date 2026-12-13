@@ -27,64 +27,14 @@ resource "aws_iot_ca_certificate" "hub" {
 # its own sessions' topics.
 resource "aws_iot_policy" "phone" {
   name = "home-command-${var.hub_id}-phone"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = "iot:Connect"
-        Resource = "${local.iot_arn}:client/$${iot:Connection.Thing.ThingName}"
-        Condition = {
-          Bool = { "iot:Connection.Thing.IsAttached" = "true" }
-        }
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "${local.iot_arn}:topic/${local.topics}/$${iot:Connection.Thing.ThingName}/*/up"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Subscribe"
-        Resource = "${local.iot_arn}:topicfilter/${local.topics}/$${iot:Connection.Thing.ThingName}/+/down"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Receive"
-        Resource = "${local.iot_arn}:topic/${local.topics}/$${iot:Connection.Thing.ThingName}/*/down"
-      },
-    ]
-  })
+  # Also read by the tests' fake IoT Core (hub/tests/support/fake_iot.rs).
+  policy = jsonencode(jsondecode(templatefile("${path.module}/policies/phone.json.tftpl", local.policy_vars)))
 }
 
 # The hub: one connection, every phone's `up`, and replies on `down`.
 resource "aws_iot_policy" "hub" {
-  name = "home-command-${var.hub_id}-hub"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = "iot:Connect"
-        Resource = "${local.iot_arn}:client/${local.hub_thing}"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Subscribe"
-        Resource = "${local.iot_arn}:topicfilter/${local.topics}/+/+/up"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Receive"
-        Resource = "${local.iot_arn}:topic/${local.topics}/*/up"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "iot:Publish"
-        Resource = "${local.iot_arn}:topic/${local.topics}/*/down"
-      },
-    ]
-  })
+  name   = "home-command-${var.hub_id}-hub"
+  policy = jsonencode(jsondecode(templatefile("${path.module}/policies/hub.json.tftpl", local.policy_vars)))
 }
 
 # The hub's certificate is registered here, already active, so it never

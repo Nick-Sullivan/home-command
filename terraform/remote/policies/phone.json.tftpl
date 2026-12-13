@@ -1,0 +1,28 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "iot:Connect",
+      "Resource": "${iot_arn}:client/$${iot:Connection.Thing.ThingName}",
+      "Condition": {
+        "Bool": { "iot:Connection.Thing.IsAttached": "true" }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": "iot:Publish",
+      "Resource": "${iot_arn}:topic/${topics}/$${iot:Connection.Thing.ThingName}/*/up"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "iot:Subscribe",
+      "Resource": "${iot_arn}:topicfilter/${topics}/$${iot:Connection.Thing.ThingName}/+/down"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "iot:Receive",
+      "Resource": "${iot_arn}:topic/${topics}/$${iot:Connection.Thing.ThingName}/*/down"
+    }
+  ]
+}

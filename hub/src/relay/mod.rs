@@ -15,4 +15,5 @@ pub mod certs;
 pub mod client;
 pub mod frame;
 pub mod mqtt;
+pub mod observe;
 pub mod tunnel;

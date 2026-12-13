@@ -86,10 +86,14 @@ class WebRtcStreamPlayer extends StreamPlayer {
       };
       _timeout = Timer(_startTimeout, () => _fail('No video from the camera.'));
 
-      // The home network only: no STUN/TURN servers needed.
+      // STUN for away from home: the phone learns its public address, as
+      // go2rtc does its own (config/go2rtc.yaml), so the two can reach
+      // each other through their routers. At home the LAN address wins.
       final pc = _pc = await createPeerConnection({
         'sdpSemantics': 'unified-plan',
-        'iceServers': <Map<String, dynamic>>[],
+        'iceServers': [
+          {'urls': 'stun:stun.l.google.com:19302'},
+        ],
       });
       pc.onTrack = (event) {
         if (event.streams.isNotEmpty && _renderer == renderer) {
@@ -118,8 +122,8 @@ class WebRtcStreamPlayer extends StreamPlayer {
       // too. Without an audio track the phone stays out of call mode (the
       // plugin switches to it for any audio, taking over the volume keys).
       await pc.setLocalDescription(await pc.createOffer({}));
-      // Send our candidates with the offer: gathering is quick on a LAN, and
-      // go2rtc doesn't take trickled ones over this API.
+      // Send our candidates with the offer (go2rtc doesn't take trickled
+      // ones over this API): a STUN answer takes well under this.
       await gathered.future.timeout(
         const Duration(seconds: 2),
         onTimeout: () {},

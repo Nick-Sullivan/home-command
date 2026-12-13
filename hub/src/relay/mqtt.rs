@@ -23,15 +23,13 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use super::frame::MAX_DATA;
+use super::observe::ALPN;
 use super::tunnel::{self, Incoming, Outgoing, SessionKey, TunnelOptions};
 use crate::events::{EventBus, HubEvent};
 
 /// The device name the relay's online/offline events use, as on the status
 /// page.
 pub const DEVICE: &str = "relay";
-
-/// AWS IoT's protocol name for MQTT with client certificates on port 443.
-const ALPN: &[u8] = b"x-amzn-mqtt-ca";
 
 /// Room for a full frame plus MQTT's own header.
 const MAX_PACKET: usize = MAX_DATA + 1024;
@@ -70,20 +68,34 @@ pub fn aws_options(
     chain: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 ) -> anyhow::Result<MqttOptions> {
-    // ring, as everywhere else in the hub.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
+    tls_options(endpoint, port, port == 443, roots, client_id, chain, key)
+}
+
+/// MQTT over TLS to `host`, trusting `roots`, with IoT Core's ALPN if
+/// `alpn`: [`aws_options`], or the tests' fake IoT Core.
+pub fn tls_options(
+    host: &str,
+    port: u16,
+    alpn: bool,
+    roots: rustls::RootCertStore,
+    client_id: &str,
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+) -> anyhow::Result<MqttOptions> {
+    // ring, as everywhere else in the hub.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_client_auth_cert(chain, key)?;
-    if port == 443 {
+    if alpn {
         tls.alpn_protocols = vec![ALPN.to_vec()];
     }
-    let mut options = MqttOptions::new(client_id, endpoint, port);
+    let mut options = MqttOptions::new(client_id, host, port);
     options.set_transport(Transport::tls_with_config(TlsConfiguration::Rustls(
         Arc::new(tls),
     )));
@@ -123,11 +135,14 @@ pub async fn run(hub_id: String, options: MqttOptions, tunnel: TunnelOptions, bu
     });
 
     let mut online = false;
+    // Logged in, waiting for the SUBACK.
+    let mut subscribing = false;
     let mut backoff = Duration::from_secs(1);
     loop {
         match eventloop.poll().await {
             Ok(Event::Incoming(Packet::ConnAck(_))) => {
                 // A clean session forgets subscriptions: subscribe each time.
+                subscribing = true;
                 if let Err(e) = client.subscribe(up_filter(&hub_id), QoS::AtLeastOnce).await {
                     warn!(%e, "relay subscribe failed");
                 }
@@ -135,8 +150,9 @@ pub async fn run(hub_id: String, options: MqttOptions, tunnel: TunnelOptions, bu
             Ok(Event::Incoming(Packet::SubAck(ack)))
                 if ack.return_codes.contains(&SubscribeReasonCode::Failure) =>
             {
-                // IoT Core's policy refused the topics: the hub is
-                // connected but no phone can reach it.
+                // Other brokers answer a refusal like this; IoT Core closes
+                // the connection instead (below).
+                subscribing = false;
                 warn!(filter = %up_filter(&hub_id), "the relay refused the hub's subscription (check its IoT policy)");
                 bus.publish(HubEvent::DeviceOffline {
                     device: DEVICE.into(),
@@ -147,6 +163,7 @@ pub async fn run(hub_id: String, options: MqttOptions, tunnel: TunnelOptions, bu
             // Online once phones' frames can arrive.
             Ok(Event::Incoming(Packet::SubAck(_))) => {
                 info!(hub = %hub_id, "relay connected");
+                subscribing = false;
                 online = true;
                 backoff = Duration::from_secs(1);
                 bus.publish(HubEvent::DeviceOnline {
@@ -178,9 +195,14 @@ pub async fn run(hub_id: String, options: MqttOptions, tunnel: TunnelOptions, bu
                         reason: e.to_string(),
                     });
                     online = false;
+                } else if subscribing {
+                    // How IoT Core refuses a subscription: it closes the
+                    // connection, with no SUBACK.
+                    warn!(%e, filter = %up_filter(&hub_id), "the relay closed the connection when the hub subscribed (check its IoT policy)");
                 } else {
                     debug!(%e, retry_in = ?backoff, "relay connect failed");
                 }
+                subscribing = false;
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(60));
             }

@@ -30,6 +30,7 @@ Phase 1 is done apart from its monitoring (alert after N failed polls). Later, n
 - **Build only what was asked.** Suggest extras and wait for a yes. (A motion detector built unasked on 2026-11-29 was undone.)
 - **Fakes come from real captures.** Fixtures and fake devices copy recorded traffic byte for byte (headers, HTTP version, quirks). When reporting on tests, say which behaviour was checked on real hardware and which is assumed.
 - The hub is a Rust workspace at the repo root; the toolchain is pinned in `rust-toolchain.toml`. Keep `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` clean.
+- **The fake AWS IoT Core** (`hub/tests/support/fake_iot.rs`) uses Terraform's own policy templates (`terraform/remote/policies/`) and is held to what real IoT Core did: `hub remote observe` on the Pi writes `hub/tests/fixtures/iot/observed.json`, and `the_fake_answers_as_iot_core_did` needs the same answers. When IoT Core surprises us, add a step to `hub/src/relay/observe.rs`, capture again, then change the fake.
 - Every driver's parsing is tested against fixtures in `hub/tests/fixtures/<driver>/`. Real captures sit next to any `*.sample.*` files written from vendor docs. Network behaviour (auth, reconnects, silence) is tested against a fake device on localhost (`hub/tests/dahua_live.rs`).
 - Tests never touch real devices or the network, except `hub/tests/discovery.rs`, which uses the laptop's own LAN adapter.
 - **`config/hub.toml` (gitignored) is the one per-home file:** devices, logins and passwords. go2rtc's camera list is generated from it (`cargo hub go2rtc-config`); `config/go2rtc.yaml` holds only settings that are the same for every home. Secrets never go in committed files. `notes.txt` is gitignored scratch.
@@ -43,7 +44,7 @@ Phase 1 is done apart from its monitoring (alert after N failed polls). Later, n
 ## The app (`app/`)
 Follows `../command_tower`: Flutter 3.32.8; feature folders under `lib/`; `ChangeNotifier`s plus `ListenableBuilder` with constructor injection (no state library); settings in `SharedPreferences` behind `AppSettings`; anything platform-bound behind an interface (`Hub`, `StreamPlayer`) so `test/widget_test.dart` drives `MyApp` with fakes; Gradle pins compile/target SDK 36, minSdk 24.
 - **The app talks only to the hub API** (`hub/src/api.rs`), never to devices or go2rtc's API. Video is WebRTC straight from go2rtc; the hub only relays the offer/answer.
-- Keep it `dart format`-clean, `flutter analyze` clean and `flutter test` green. Use the Edit tool for Dart (shell patching mangles `$` interpolation).
+- Keep it `dart format`-clean, `flutter analyze` clean and `flutter test` green. Also `.\gradlew.bat :app:testDebugUnitTest` in `app/android` (the Kotlin relay against the fake IoT Core; it runs `cargo`). Use the Edit tool for Dart (shell patching mangles `$` interpolation).
 
 ### UI design
 Design a control before writing it. Words, placement and appearance are the feature, not polish.

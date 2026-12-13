@@ -27,12 +27,22 @@ pub struct RelayClient {
     client_id: String,
     sessions: Sessions,
     next: AtomicU32,
+    /// The MQTT loop, stopped when the client is dropped (otherwise it
+    /// would log in again forever, under the same client id).
+    eventloop: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for RelayClient {
+    fn drop(&mut self) {
+        self.eventloop.abort();
+    }
 }
 
 impl RelayClient {
     /// Connects as `client_id` and subscribes to its replies. With
-    /// just-in-time provisioning, IoT Core drops a new certificate's first
-    /// connection while it registers it, so this tries `attempts` times.
+    /// just-in-time provisioning, IoT Core drops a new certificate's
+    /// connections while it registers it (its first two, a second apart, when
+    /// last seen), so this tries `attempts` times, a second apart.
     pub async fn connect(
         options: MqttOptions,
         hub_id: &str,
@@ -45,7 +55,7 @@ impl RelayClient {
         let filter = format!("hc/{hub_id}/t/{client_id}/+/down");
         let routes = sessions.clone();
         let subscriber = client.clone();
-        tokio::spawn(async move {
+        let eventloop = tokio::spawn(async move {
             let mut ready_tx = Some(ready_tx);
             let mut failures = 0;
             loop {
@@ -92,6 +102,7 @@ impl RelayClient {
             client_id: client_id.into(),
             sessions,
             next: AtomicU32::new(0),
+            eventloop,
         })
     }
 

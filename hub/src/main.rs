@@ -108,6 +108,21 @@ enum RemoteCommand {
     /// certificate from the hub CA, open a tunnel to the hub and ask its
     /// /api/health. The hub must be running with [remote] set. Only reads.
     Probe,
+    /// Try what the tests' fake IoT Core copies (refusals, limits, how
+    /// connections end) against real AWS IoT, as the probe's certificate,
+    /// and write what happened as JSON. Copy it to
+    /// hub/tests/fixtures/iot/observed.json; a test holds the fake to it.
+    /// Its messages never reach the hub.
+    Observe {
+        /// Where to write the JSON.
+        #[arg(long, default_value = "observed.json")]
+        output: std::path::PathBuf,
+        /// Also log in with a brand-new certificate from the hub CA, to see
+        /// just-in-time provisioning. AWS keeps it as a new thing (named in
+        /// the output), like a newly paired phone.
+        #[arg(long)]
+        new_certificate: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -225,7 +240,59 @@ async fn run_remote(
             Ok(())
         }
         RemoteCommand::Probe => probe_relay(config, state_dir, &ca).await,
+        RemoteCommand::Observe {
+            output,
+            new_certificate,
+        } => observe_relay(config, state_dir, &ca, &output, new_certificate).await,
     }
+}
+
+async fn observe_relay(
+    config: &Config,
+    state_dir: &std::path::Path,
+    ca: &HubCa,
+    output: &std::path::Path,
+    new_certificate: bool,
+) -> Result<()> {
+    use hub::relay::{certs, observe};
+    use rustls::pki_types::pem::PemObject;
+    let Some(endpoint) = &config.remote.endpoint else {
+        bail!("no [remote] endpoint in hub.toml: run terraform/remote/apply.ps1");
+    };
+    let (chain, key, thing_name) = certs::probe_identity(state_dir, ca)?;
+    let new_certificate = if new_certificate {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+        let pem = ca.sign_relay("observe", &key)?;
+        let cert = rustls::pki_types::CertificateDer::from_pem_slice(pem.as_bytes())?;
+        let name = certs::thing_name(&cert);
+        let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key.serialize_pem().as_bytes())?;
+        println!("New certificate: AWS will keep it as thing {name}");
+        Some(((vec![cert, ca.cert_der().to_vec().into()], key), name))
+    } else {
+        None
+    };
+    let setup = observe::Setup {
+        // 443 with ALPN, as the hub and the app use it.
+        target: observe::Target {
+            host: endpoint.clone(),
+            port: 443,
+            roots: rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            },
+        },
+        hub_id: ca.id(),
+        thing: (chain, key),
+        thing_name,
+        new_certificate,
+    };
+    let seen = observe::observe(&setup).await;
+    std::fs::write(output, serde_json::to_string_pretty(&seen)? + "\n")
+        .with_context(|| format!("writing {}", output.display()))?;
+    for o in &seen {
+        println!("{}: {}", o.step, o.outcome);
+    }
+    println!("Written to {}", output.display());
+    Ok(())
 }
 
 async fn probe_relay(config: &Config, state_dir: &std::path::Path, ca: &HubCa) -> Result<()> {
@@ -238,9 +305,9 @@ async fn probe_relay(config: &Config, state_dir: &std::path::Path, ca: &HubCa) -
     println!("Connecting to {endpoint} as {client_id}...");
     let started = std::time::Instant::now();
     let options = mqtt::aws_options(endpoint, config.remote.port, &client_id, chain, key)?;
-    // The first connection with a new certificate is dropped while IoT Core
-    // provisions it.
-    let relay = client::RelayClient::connect(options, &hub_id, &client_id, 3).await?;
+    // A new certificate's connections are dropped while IoT Core registers
+    // it: two tries, a second apart, when last seen.
+    let relay = client::RelayClient::connect(options, &hub_id, &client_id, 5).await?;
     println!("Connected in {:?}. Asking the hub...", started.elapsed());
     let asked = std::time::Instant::now();
     let (status, body) = tokio::time::timeout(

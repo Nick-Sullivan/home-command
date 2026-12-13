@@ -1,0 +1,73 @@
+[
+  {
+    "step": "no client certificate",
+    "outcome": "closed",
+    "took_ms": 199
+  },
+  {
+    "step": "no ALPN",
+    "outcome": "silence",
+    "took_ms": 5086
+  },
+  {
+    "step": "connect as its own thing",
+    "outcome": "connack accepted",
+    "took_ms": 432
+  },
+  {
+    "step": "connect as another client id",
+    "outcome": "closed",
+    "took_ms": 179
+  },
+  {
+    "step": "subscribe to its own replies",
+    "outcome": "suback granted 1, then ping: pingresp",
+    "took_ms": 261
+  },
+  {
+    "step": "subscribe at QoS 2",
+    "outcome": "closed",
+    "took_ms": 234
+  },
+  {
+    "step": "subscribe to another's replies",
+    "outcome": "closed",
+    "took_ms": 210
+  },
+  {
+    "step": "publish to its own topic",
+    "outcome": "puback, then ping: pingresp",
+    "took_ms": 271
+  },
+  {
+    "step": "publish at QoS 0",
+    "outcome": "silence, then ping: pingresp",
+    "took_ms": 5204
+  },
+  {
+    "step": "publish to another's topic",
+    "outcome": "closed",
+    "took_ms": 458
+  },
+  {
+    "step": "publish the largest message",
+    "outcome": "puback, then ping: pingresp",
+    "took_ms": 374
+  },
+  {
+    "step": "publish a larger message",
+    "outcome": "closed",
+    "took_ms": 358
+  },
+  {
+    "step": "connect twice as the same client id",
+    "outcome": "second: connack accepted; first: closed",
+    "took_ms": 364
+  },
+  {
+    "step": "a new certificate's first connections",
+    "outcome": "first: closed; later: connack accepted",
+    "took_ms": 2580,
+    "note": "let in on try 3, a second apart"
+  }
+]

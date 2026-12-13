@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../settings/app_settings.dart';
 import 'http_hub.dart';
 import 'hub.dart';
@@ -74,10 +76,12 @@ class RoutedHub implements Hub {
   }
 
   Future<HttpHub> _chooseNow() async {
+    final clock = Stopwatch()..start();
     final atHome = await _home.isUp().timeout(
       homeTimeout,
       onTimeout: () => false,
     );
+    final homeChecked = clock.elapsedMilliseconds;
     final HttpHub route;
     if (atHome) {
       route = _home;
@@ -98,6 +102,10 @@ class RoutedHub implements Hub {
     }
     _route = route;
     _chosenAt = DateTime.now();
+    debugPrint(
+      'hub route: ${route == _home ? 'home' : 'relay'} in '
+      '${clock.elapsedMilliseconds} ms (home checked in $homeChecked ms)',
+    );
     return route;
   }
 

@@ -1,11 +1,12 @@
 package com.homecommand.app
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayInputStream
@@ -127,6 +128,12 @@ class HubTls : MethodChannel.MethodCallHandler {
                 ?.takeIf { it.size == 2 && fingerprint(it[1].encoded) == pin }
                 ?.get(0)?.encoded
         },
+        // ALPN needs Android 10; without it, IoT Core's MQTT port.
+        mqttPort = if (Build.VERSION.SDK_INT >= 29) 443 else 8883,
+        alpn = Build.VERSION.SDK_INT >= 29,
+        verifyHost = { host, session ->
+            HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
+        },
     )
 
     private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -174,12 +181,12 @@ class HubTls : MethodChannel.MethodCallHandler {
     }
 
     private fun request(call: MethodCall): Map<String, Any> {
+        val started = System.nanoTime()
         val pin = call.argument<String>("pin")!!
         val connection = URL(call.argument<String>("url")!!).openConnection() as HttpsURLConnection
         try {
             connection.sslSocketFactory = socketFactory(pin)
-            // The hub's address changes; the pinned CA is what identifies it.
-            connection.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+            connection.hostnameVerifier = anyHost
             connection.connectTimeout = 5_000
             connection.readTimeout = call.argument<Int>("timeoutMs")!!
             connection.requestMethod = call.argument<String>("method")!!
@@ -194,11 +201,24 @@ class HubTls : MethodChannel.MethodCallHandler {
             val status = connection.responseCode
             val stream = if (status >= 400) connection.errorStream else connection.inputStream
             val reply = stream?.use { it.readBytes() } ?: ByteArray(0)
+            Log.d("HubTls", "${connection.requestMethod} ${connection.url.path} $status in ${(System.nanoTime() - started) / 1_000_000} ms")
+            // Read to the end, the connection goes back to the pool for the
+            // next request: no new TLS handshake (nor, through the relay, a
+            // new tunnel session). Only a failed one is closed.
             return mapOf("status" to status, "body" to reply)
-        } finally {
+        } catch (e: Exception) {
             connection.disconnect()
+            throw e
         }
     }
+
+    /**
+     * The hub's address changes; the pinned CA is what identifies it. One
+     * instance for every request: the connection pool reuses a connection
+     * only for an equal verifier, and a new one each time left every
+     * connection idle in the pool, holding its relay session open.
+     */
+    private val anyHost = javax.net.ssl.HostnameVerifier { _, _ -> true }
 
     @Synchronized
     private fun socketFactory(pin: String): SSLSocketFactory {

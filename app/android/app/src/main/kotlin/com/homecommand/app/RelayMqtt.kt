@@ -46,7 +46,9 @@ class RelayMqtt private constructor(
          * Connects as [clientId] and subscribes to [filter]. With
          * just-in-time provisioning, IoT Core drops a new certificate's
          * connections while it registers it (its first two, a second apart,
-         * when last seen), so this tries [attempts] times.
+         * when last seen), so this tries [attempts] times. Those drops come
+         * after TLS; if IoT Core can't be reached at all (no network, or
+         * DNS failing while the phone changes networks), it fails at once.
          */
         fun connect(
             factory: SSLSocketFactory,
@@ -69,6 +71,9 @@ class RelayMqtt private constructor(
                     mqtt.handshake(clientId, filter)
                     Log.i(TAG, "connected as $clientId in ${(System.nanoTime() - started) / 1_000_000} ms")
                     return mqtt
+                } catch (e: Unreachable) {
+                    Log.w(TAG, "can't reach the relay: ${e.cause}")
+                    throw e
                 } catch (e: IOException) {
                     Log.w(TAG, "connect attempt ${attempt + 1} of $attempts failed: $e")
                     last = e
@@ -86,7 +91,12 @@ class RelayMqtt private constructor(
             verifyHost: (String, SSLSession) -> Boolean,
         ): SSLSocket {
             val raw = Socket()
-            raw.connect(InetSocketAddress(host, port), 10_000)
+            try {
+                raw.connect(InetSocketAddress(host, port), 10_000)
+            } catch (e: IOException) {
+                raw.close()
+                throw Unreachable(e)
+            }
             // Layered with the host name, so the handshake sends SNI.
             val socket = factory.createSocket(raw, host, raw.port, true) as SSLSocket
             if (alpn) {
@@ -103,6 +113,9 @@ class RelayMqtt private constructor(
             return socket
         }
     }
+
+    /** IoT Core couldn't be reached at all: no TCP connection. */
+    class Unreachable(cause: IOException) : IOException("can't reach the relay: $cause", cause)
 
     /** CONNECT and SUBSCRIBE, waiting for each answer, then the reader. */
     private fun handshake(clientId: String, filter: String) {

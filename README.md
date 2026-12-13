@@ -91,7 +91,7 @@ git tag v0.1.1
 git push origin v0.1.1
 ```
 
-GitHub builds it (about 2 minutes). The Pi installs it within 5 minutes and
+GitHub builds it (about 2 minutes). The Pi installs it within a minute and
 [http://hub.local/](http://hub.local/) shows the new version. A release
 that doesn't start is rolled back and never tried again. To install it
 straight away: `.\deploy\pi\update-now.ps1`.

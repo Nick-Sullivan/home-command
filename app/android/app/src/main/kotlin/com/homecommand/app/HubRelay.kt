@@ -65,6 +65,9 @@ class HubRelay(
         /** With no session for this long, the MQTT connection is closed. */
         private const val IDLE_MS = 60_000L
 
+        /** After a failed login, new sessions fail at once for this long. */
+        private const val RETRY_AFTER_MS = 5_000L
+
         fun thingName(certificate: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(certificate)
                 .joinToString("") { "%02x".format(it) }
@@ -81,6 +84,7 @@ class HubRelay(
         if (target != wanted) {
             mqtt?.close()
             mqtt = null
+            failed = null
             target = wanted
         }
         connected()
@@ -94,16 +98,43 @@ class HubRelay(
         return listening.localPort
     }
 
+    /**
+     * The network changed (Wi-Fi, mobile data, a VPN on or off): the MQTT
+     * connection went out the old way, so drop it and its sessions, and
+     * forget a failure on the old network.
+     */
+    @Synchronized
+    fun networkChanged() {
+        mqtt?.close()
+        mqtt = null
+        failed = null
+    }
+
+    /** The last failed login and when, so a burst of sessions doesn't each retry. */
+    private var failed: Pair<Long, IOException>? = null
+
     /** The MQTT connection, connecting if it isn't. */
     @Synchronized
     private fun connected(): RelayMqtt {
         mqtt?.let { if (it.open) return it }
+        failed?.let { (at, e) ->
+            if (System.currentTimeMillis() - at < RETRY_AFTER_MS) throw IOException("the relay just failed: $e", e)
+        }
         val t = target ?: throw IOException("the relay isn't set up")
         val cert = certificate(t.pin) ?: throw IOException("this phone isn't paired with that hub")
         val id = thingName(cert)
         clientId = id
         lastUsed = System.currentTimeMillis()
-        return RelayMqtt.connect(
+        return try {
+            login(t, id).also { failed = null }
+        } catch (e: IOException) {
+            failed = System.currentTimeMillis() to e
+            throw e
+        }
+    }
+
+    private fun login(t: Target, id: String): RelayMqtt =
+        RelayMqtt.connect(
             factory = sockets(t.pin),
             host = t.endpoint,
             port = mqttPort,
@@ -117,7 +148,6 @@ class HubRelay(
                 sessions.values.forEach { it.close() }
             },
         ).also { mqtt = it }
-    }
 
     private fun acceptLoop(server: ServerSocket) {
         while (true) {

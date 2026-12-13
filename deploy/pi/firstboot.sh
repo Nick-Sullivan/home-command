@@ -4,7 +4,7 @@
 #   1. moves hub.toml off the boot partition;
 #   2. starts the status page (http://hub.local/), so setup can be watched;
 #   3. installs and starts the updater, whose timer keeps trying every
-#      5 minutes until the first release is installed.
+#      minute until the first release is installed.
 # bootcmd runs on every boot; this only runs while the card's files exist.
 set -euo pipefail
 

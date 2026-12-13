@@ -23,24 +23,49 @@ typedef HubMaker = HttpHub Function(String address, {String? unreachable});
 class RoutedHub implements Hub {
   /// The hub at home [address], whose CA is [pin]. [hubAt] makes the hub
   /// at an address (the home one, or the relay's local one); tests swap it.
+  /// Each of [networkChanges] means the phone changed network, so the
+  /// route is chosen again at once.
   factory RoutedHub({
     required String address,
     required String pin,
     required AppSettings settings,
     required Relay relay,
     HubMaker? hubAt,
+    Stream<void>? networkChanges,
   }) {
     final make =
         hubAt ??
         (a, {unreachable}) => HttpHub(a, pin: pin, unreachable: unreachable);
-    return RoutedHub._(make(address), pin, settings, relay, make);
+    return RoutedHub._(make(address), pin, settings, relay, make)
+      .._listen(networkChanges);
   }
 
   RoutedHub._(this._home, this.pin, this.settings, this.relay, this._hubAt) {
     // Choose now, so the first screen doesn't wait for it and, at home,
     // the relay is learned even if nothing is opened.
-    unawaited(_choose().then<void>((_) {}, onError: (Object _) {}));
+    _chooseSoon();
   }
+
+  void _chooseSoon() =>
+      unawaited(_choose().then<void>((_) {}, onError: (Object _) {}));
+
+  void _listen(Stream<void>? networkChanges) =>
+      networkChanges?.listen((_) => networkChanged());
+
+  /// The phone changed network: home may now answer, or no longer. Forget
+  /// the route, and a choice still being made on the old network, and
+  /// choose again now rather than at the next request.
+  void networkChanged() {
+    _route = null;
+    _chosenAt = null;
+    _choosing = null;
+    _generation++;
+    _chooseSoon();
+  }
+
+  /// Bumped by [networkChanged], so a choice made on the old network isn't
+  /// kept.
+  int _generation = 0;
 
   final String pin;
   final AppSettings settings;
@@ -72,10 +97,16 @@ class RoutedHub implements Hub {
         DateTime.now().difference(at) < recheck) {
       return Future.value(chosen);
     }
-    return _choosing ??= _chooseNow().whenComplete(() => _choosing = null);
+    if (_choosing case final choosing?) return choosing;
+    late final Future<HttpHub> choosing;
+    choosing = _chooseNow().whenComplete(() {
+      if (identical(_choosing, choosing)) _choosing = null;
+    });
+    return _choosing = choosing;
   }
 
   Future<HttpHub> _chooseNow() async {
+    final generation = _generation;
     final clock = Stopwatch()..start();
     final atHome = await _home.isUp().timeout(
       homeTimeout,
@@ -100,13 +131,33 @@ class RoutedHub implements Hub {
       // No relay known: fail as before, at the home address.
       route = _home;
     }
-    _route = route;
-    _chosenAt = DateTime.now();
     debugPrint(
       'hub route: ${route == _home ? 'home' : 'relay'} in '
       '${clock.elapsedMilliseconds} ms (home checked in $homeChecked ms)',
     );
+    // A choice from before the network changed still answers whoever
+    // waited on it, but isn't kept.
+    if (generation == _generation) {
+      _route = route;
+      _chosenAt = DateTime.now();
+      if (route != _home) _warm(route);
+    }
     return route;
+  }
+
+  /// Sets up the end-to-end TLS through the relay now (about a second),
+  /// while the Home screen shows, so the first tap reuses the connection.
+  /// The hub closes an idle relay session after 30 s.
+  void _warm(HttpHub route) {
+    final clock = Stopwatch()..start();
+    unawaited(
+      route.isUp().then(
+        (up) => debugPrint(
+          'hub route: relay ${up ? 'warmed' : 'not answering'} in '
+          '${clock.elapsedMilliseconds} ms',
+        ),
+      ),
+    );
   }
 
   /// Asks the hub at home for its relay, once.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
@@ -89,6 +91,17 @@ class KeystoreRelay implements Relay {
       );
     }
   }
+}
+
+/// The phone's network changing (Wi-Fi, mobile data, a VPN on or off), as
+/// `NetworkWatch.kt` reports it. The relay has already dropped its
+/// connection; the route to the hub is worth choosing again.
+Stream<void> networkChanges() {
+  final changes = StreamController<void>.broadcast();
+  _channel.setMethodCallHandler((call) async {
+    if (call.method == 'networkChanged') changes.add(null);
+  });
+  return changes.stream;
 }
 
 /// The link the app was started with, once; for pairing the emulator over

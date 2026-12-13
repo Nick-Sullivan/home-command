@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs the newest Home Command release on the Pi, if there is one.
-# Runs as root from homecommand-update.timer every 5 minutes; firstboot.sh
+# Runs as root from homecommand-update.timer every minute; firstboot.sh
 # installs it as /usr/local/sbin/homecommand-update.
 #
 # The newest release is the one GitHub's releases/latest points at (tags with

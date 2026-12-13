@@ -1,22 +1,26 @@
 # Pushing a tag like v0.3.0 builds the hub for the Pi (arm64) and publishes it
-# as a GitHub release; the Pi installs it within about 5 minutes (see
+# as a GitHub release; the Pi installs it within about a minute (see
 # deploy/README.md). A tag with a "-" (v0.3.0-rc1) becomes a prerelease,
 # which the Pi ignores.
+#
+# Pushes to main run the same checks and build, without publishing: they
+# keep the Rust caches warm, because a tag's run can only restore caches
+# saved on main (GitHub scopes caches by branch).
 name: release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-
       - name: Rust toolchain (from rust-toolchain.toml)
         run: |
           if ! command -v rustup >/dev/null; then
@@ -26,7 +30,10 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
           rustup toolchain install
-
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only main saves; tags restore what main saved.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check
         run: |
           cargo fmt --check
@@ -35,11 +42,27 @@ jobs:
           cargo test -- --skip a_browser_finds_the_hub_then_sees_it_go
           (cd deploy/pi/status && python3 -m unittest -v)
 
+  # Alongside the checks rather than after them; publish waits for both.
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         env:
           HUB_VERSION: ${{ github.ref_name }}   # shown on the status page
         run: cargo build --release -p hub
-
       - name: Package
         run: |
           pkg=dist/pkg
@@ -53,10 +76,26 @@ jobs:
           tar -czf dist/homecommand-aarch64.tar.gz -C "$pkg" .
           (cd dist && sha256sum homecommand-aarch64.tar.gz > homecommand-aarch64.tar.gz.sha256)
           file "$pkg/hub"
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/homecommand-aarch64.tar.gz*
+          retention-days: 1
 
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [check, build]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi

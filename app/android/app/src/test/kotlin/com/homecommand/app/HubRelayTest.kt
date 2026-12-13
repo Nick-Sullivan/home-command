@@ -2,6 +2,8 @@ package com.homecommand.app
 
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.net.ServerSocket
 import java.net.Socket
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -18,6 +20,8 @@ import kotlin.concurrent.thread
 import org.junit.AfterClass
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 
@@ -169,6 +173,41 @@ class HubRelayTest {
         }
         threads.forEach { it.join() }
         assertEquals(listOf(true, true, true, true), results.toList())
+    }
+
+    @Test
+    fun aRelayThatCantBeReachedFailsOnceAndFast() {
+        // Nothing listens on this port: as when DNS or the network is down.
+        val closed = ServerSocket(0).use { it.localPort }
+        var logins = 0
+        val unreachable = HubRelay(
+            sockets = { logins++; SSLContext.getDefault().socketFactory },
+            certificate = { ByteArray(1) },
+            mqttPort = closed,
+            alpn = true,
+            verifyHost = { _, _ -> true },
+        )
+        val started = System.nanoTime()
+        assertThrows(IOException::class.java) { unreachable.port("127.0.0.1", hubId, "pin") }
+        // Not five tries a second apart.
+        assertEquals(1, logins)
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 900)
+
+        // Another session straight after doesn't try again...
+        assertThrows(IOException::class.java) { unreachable.port("127.0.0.1", hubId, "pin") }
+        assertEquals(1, logins)
+        // ...until the network changes.
+        unreachable.networkChanged()
+        assertThrows(IOException::class.java) { unreachable.port("127.0.0.1", hubId, "pin") }
+        assertEquals(2, logins)
+    }
+
+    @Test
+    fun afterANetworkChangeASessionLogsInAgain() {
+        val sent = "after the change".toByteArray()
+        assertArrayEquals(sent, echo(sent))
+        relay.networkChanged()
+        assertArrayEquals(sent, echo(sent))
     }
 
     @Test

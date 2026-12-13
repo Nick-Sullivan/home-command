@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:home_command/hub/http_hub.dart';
 import 'package:home_command/hub/hub.dart';
@@ -31,6 +33,18 @@ class _FakeRelay implements Relay {
     }
     return _relayPort;
   }
+}
+
+/// A relay whose address comes when the test says.
+class _SlowRelay implements Relay {
+  final answer = Completer<String>();
+
+  @override
+  Future<String> address({
+    required String endpoint,
+    required String hubId,
+    required String pin,
+  }) => answer.future;
 }
 
 /// The hub, at home and through the relay: [homeUp] says whether the home
@@ -197,9 +211,78 @@ void main() {
   test('isUp only asks the home address, even with a relay', () async {
     final net = _Network()..homeUp = false;
     final hub = _routed(net, await _settings(_withRelay), _FakeRelay());
+    await pumpEventQueue(); // the route is chosen, and warmed
+    net.requests.clear();
     expect(await hub.isUp(), isFalse);
     await pumpEventQueue();
+    expect(net.requests, ['$_home GET /api/health']);
+  });
+
+  test('choosing the relay sets up its connection at once', () async {
+    final net = _Network()..homeUp = false;
+    _routed(net, await _settings(_withRelay), _FakeRelay());
+    await pumpEventQueue();
+    expect(net.requests, [
+      '$_home GET /api/health',
+      '$_relayPort GET /api/health',
+    ]);
+  });
+
+  test('choosing home asks nothing more of the relay', () async {
+    final net = _Network();
+    final relay = _FakeRelay();
+    _routed(net, await _settings(_withRelay), relay);
+    await pumpEventQueue();
+    expect(relay.asked, isEmpty);
     expect(net.requests.where((r) => r.startsWith(_relayPort)), isEmpty);
+  });
+
+  test('a network change chooses the route again at once', () async {
+    final net = _Network()..homeUp = false;
+    final changes = StreamController<void>();
+    final hub = RoutedHub(
+      address: _home,
+      pin: 'pin',
+      settings: await _settings(_withRelay),
+      relay: _FakeRelay(),
+      hubAt: net.hubAt,
+      networkChanges: changes.stream,
+    );
+    await hub.lights();
+    expect(hub.viaRelay, isTrue);
+
+    // Home on Wi-Fi again: well within the 30 s a route holds.
+    net.homeUp = true;
+    changes.add(null);
+    await pumpEventQueue();
+    expect(hub.viaRelay, isFalse);
+    net.requests.clear();
+    await hub.lights();
+    expect(net.requests, ['$_home GET /api/lights']);
+  });
+
+  test('a choice made before the network changed is not kept', () async {
+    final net = _Network()..homeUp = false;
+    final relay = _SlowRelay();
+    final changes = StreamController<void>();
+    final hub = RoutedHub(
+      address: _home,
+      pin: 'pin',
+      settings: await _settings(_withRelay),
+      relay: relay,
+      hubAt: net.hubAt,
+      networkChanges: changes.stream,
+    );
+    // The first choice is waiting on the relay when the phone gets home.
+    await pumpEventQueue();
+    net.homeUp = true;
+    changes.add(null);
+    await pumpEventQueue();
+    relay.answer.complete(_relayPort);
+    await pumpEventQueue();
+    expect(hub.viaRelay, isFalse);
+    await hub.lights();
+    expect(net.requests.last, '$_home GET /api/lights');
   });
 
   test('the route is chosen once at the start, and shared', () async {

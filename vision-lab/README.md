@@ -22,7 +22,7 @@ footage of the garage.
    frame). If one does, change `hub/src/vision/` until every clip passes,
    then `cargo test`.
 4. Ship it: commit, then tag a release (`git tag v0.x.y`, `git push --tags`).
-   The Pi installs it within 5 minutes.
+   The Pi installs it within a minute.
 
 The camera's framing (`[[vision]]` in hub.toml) only needs measuring again
 if the camera is moved for good; a bump is undone by the detector.

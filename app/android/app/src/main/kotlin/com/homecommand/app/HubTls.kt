@@ -115,6 +115,9 @@ class HubTls : MethodChannel.MethodCallHandler {
         else -> throw IllegalArgumentException("no method ${call.method}")
     }
 
+    /** The phone's network changed: the relay's connection went the old way. */
+    fun networkChanged() = executor.execute { relay.networkChanged() }
+
     /** Away from home: AWS IoT Core, logged in with the paired certificate. */
     private val relay = HubRelay(
         sockets = { pin ->

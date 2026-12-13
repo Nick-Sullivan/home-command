@@ -1,4 +1,4 @@
-# Makes the Pi install the newest release now, instead of within 5 minutes.
+# Makes the Pi install the newest release now, instead of within a minute.
 # Run from the repo root after the release for your tag is published:
 #   .\deploy\pi\update-now.ps1
 # It runs the same updater as the timer (deploy/pi/update.sh), so a release

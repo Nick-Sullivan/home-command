@@ -1,10 +1,10 @@
 [Unit]
-Description=Check for a new Home Command release every 5 minutes
+Description=Check for a new Home Command release every minute
 
 [Timer]
 OnBootSec=1min
-OnUnitActiveSec=5min
-RandomizedDelaySec=30
+OnUnitActiveSec=1min
+RandomizedDelaySec=10
 
 [Install]
 WantedBy=timers.target

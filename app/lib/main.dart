@@ -17,16 +17,32 @@ Future<void> main() async {
   // from a link: adb shell am start -S -n com.homecommand.app/.MainActivity
   // -d '<the link hub pair prints>'.
   final startLink = kDebugMode ? await takeStartLink() : null;
+  final network = networkChanges();
+  // One per hub: the screens ask again on every settings change, and each
+  // one listens for network changes.
+  (String, String, RoutedHub)? last;
   runApp(
     MyApp(
       settings: settings,
       // At home straight to the hub, away through its relay.
-      hubAt: (address, pin) => RoutedHub(
-        address: address,
-        pin: pin,
-        settings: settings,
-        relay: const KeystoreRelay(),
-      ),
+      hubAt: (address, pin) {
+        if (last case (
+          final a,
+          final p,
+          final hub,
+        ) when a == address && p == pin) {
+          return hub;
+        }
+        final hub = RoutedHub(
+          address: address,
+          pin: pin,
+          settings: settings,
+          relay: const KeystoreRelay(),
+          networkChanges: network,
+        );
+        last = (address, pin, hub);
+        return hub;
+      },
       playerFor: WebRtcStreamPlayer.new,
       finder: BonsoirHubFinder(),
       scan: scanPairingCode,

@@ -24,7 +24,8 @@ class RoutedHub implements Hub {
   /// The hub at home [address], whose CA is [pin]. [hubAt] makes the hub
   /// at an address (the home one, or the relay's local one); tests swap it.
   /// Each of [networkChanges] means the phone changed network, so the
-  /// route is chosen again at once.
+  /// route is chosen again at once, and every [retryAfterChange] after
+  /// that while neither way reaches the hub ([retriesAfterChange] times).
   factory RoutedHub({
     required String address,
     required String pin,
@@ -32,15 +33,29 @@ class RoutedHub implements Hub {
     required Relay relay,
     HubMaker? hubAt,
     Stream<void>? networkChanges,
+    Duration retryAfterChange = const Duration(seconds: 3),
   }) {
     final make =
         hubAt ??
         (a, {unreachable}) => HttpHub(a, pin: pin, unreachable: unreachable);
-    return RoutedHub._(make(address), pin, settings, relay, make)
-      .._listen(networkChanges);
+    return RoutedHub._(
+      make(address),
+      pin,
+      settings,
+      relay,
+      make,
+      retryAfterChange,
+    ).._listen(networkChanges);
   }
 
-  RoutedHub._(this._home, this.pin, this.settings, this.relay, this._hubAt) {
+  RoutedHub._(
+    this._home,
+    this.pin,
+    this.settings,
+    this.relay,
+    this._hubAt,
+    this._retryAfterChange,
+  ) {
     // Choose now, so the first screen doesn't wait for it and, at home,
     // the relay is learned even if nothing is opened.
     _chooseSoon();
@@ -60,7 +75,30 @@ class RoutedHub implements Hub {
     _chosenAt = null;
     _choosing = null;
     _generation++;
-    _chooseSoon();
+    _settle(_generation, retriesAfterChange);
+  }
+
+  /// How many more times the route is chosen after a network change when
+  /// neither way reaches the hub.
+  static const retriesAfterChange = 3;
+  final Duration _retryAfterChange;
+
+  /// Chooses the route, and again shortly if the hub can't be reached
+  /// either way: Android reports a new network before it fully works (with
+  /// PIA coming up, its DNS lagged by seconds), and otherwise nothing would
+  /// try again until the next request.
+  void _settle(int generation, int retries) {
+    unawaited(
+      _choose().then<void>(
+        (_) {},
+        onError: (Object _) {
+          if (retries == 0 || generation != _generation) return;
+          Timer(_retryAfterChange, () {
+            if (generation == _generation) _settle(generation, retries - 1);
+          });
+        },
+      ),
+    );
   }
 
   /// Bumped by [networkChanged], so a choice made on the old network isn't

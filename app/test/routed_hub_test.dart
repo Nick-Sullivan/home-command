@@ -261,6 +261,59 @@ void main() {
     expect(net.requests, ['$_home GET /api/lights']);
   });
 
+  test('after a network change, it keeps trying while the new network '
+      'settles', () async {
+    final net = _Network();
+    final relay = _FakeRelay();
+    final changes = StreamController<void>();
+    final hub = RoutedHub(
+      address: _home,
+      pin: 'pin',
+      settings: await _settings(_withRelay),
+      relay: relay,
+      hubAt: net.hubAt,
+      networkChanges: changes.stream,
+      retryAfterChange: const Duration(milliseconds: 20),
+    );
+    await pumpEventQueue();
+    expect(hub.viaRelay, isFalse);
+
+    // PIA comes up: home is out of reach, and so is AWS until its DNS works.
+    net.homeUp = false;
+    relay.up = false;
+    changes.add(null);
+    await pumpEventQueue();
+    expect(relay.asked, hasLength(1));
+
+    relay.up = true;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Found without a request from the screens.
+    expect(relay.asked, hasLength(2));
+    expect(hub.viaRelay, isTrue);
+  });
+
+  test('it stops trying after a few goes', () async {
+    final net = _Network();
+    final relay = _FakeRelay();
+    final changes = StreamController<void>();
+    RoutedHub(
+      address: _home,
+      pin: 'pin',
+      settings: await _settings(_withRelay),
+      relay: relay,
+      hubAt: net.hubAt,
+      networkChanges: changes.stream,
+      retryAfterChange: const Duration(milliseconds: 10),
+    );
+    await pumpEventQueue();
+    net.homeUp = false;
+    relay.up = false;
+    changes.add(null);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    // The choice at the change, then three more.
+    expect(relay.asked, hasLength(1 + RoutedHub.retriesAfterChange));
+  });
+
   test('a choice made before the network changed is not kept', () async {
     final net = _Network()..homeUp = false;
     final relay = _SlowRelay();

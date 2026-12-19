@@ -296,10 +296,19 @@ void main() {
     expect((await hub.garageDoor()).position, DoorPosition.closing);
     expect((await hub.garageDoor()).sensor, DoorPosition.open);
     expect((await hub.garageDoor()).seenByCamera, isNull);
+    // An older hub sends no percentage.
+    expect((await hub.garageDoor()).openPercent, isNull);
+    reply =
+        '{"name":"garage_door","state":"opening","source":"camera",'
+        '"sensor":"closed","camera_state":"opening","open_percent":45,'
+        '"online":true}';
+    expect((await hub.garageDoor()).openPercent, 45);
     reply =
         '{"name":"garage_door","state":"open","source":"sensor",'
-        '"sensor":"open","camera_state":"unknown","online":true}';
+        '"sensor":"open","camera_state":"unknown","open_percent":null,'
+        '"online":true}';
     expect((await hub.garageDoor()).seenByCamera, DoorPosition.unknown);
+    expect((await hub.garageDoor()).openPercent, isNull);
     reply = '{"name":"garage_door","state":"opening","online":true}';
     expect((await hub.garageDoor()).position, DoorPosition.opening);
     reply = '{"name":"garage_door","state":"sideways","online":true}';

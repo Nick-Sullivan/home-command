@@ -61,6 +61,7 @@ class GarageDoor {
     this.camera,
     this.sensor,
     this.seenByCamera,
+    this.openPercent,
   });
 
   final String name;
@@ -80,6 +81,10 @@ class GarageDoor {
   /// The door's camera on its own ([DoorPosition.unknown] while it has no
   /// picture); `null` if no camera watches the door.
   final DoorPosition? seenByCamera;
+
+  /// Roughly how far open the door is, 0–100, while [position] comes from
+  /// the camera; `null` otherwise.
+  final int? openPercent;
 
   static DoorPosition _position(String state) => switch (state) {
     'open' => DoorPosition.open,
@@ -111,6 +116,10 @@ class GarageDoor {
           final String seen => _position(seen),
           _ => null,
         },
+        openPercent: switch (json['open_percent']) {
+          final int percent => percent,
+          _ => null,
+        },
       );
     }
     return null;
@@ -124,16 +133,25 @@ class GarageDoor {
       other.online == online &&
       other.camera == camera &&
       other.sensor == sensor &&
-      other.seenByCamera == seenByCamera;
+      other.seenByCamera == seenByCamera &&
+      other.openPercent == openPercent;
 
   @override
-  int get hashCode =>
-      Object.hash(name, position, online, camera, sensor, seenByCamera);
+  int get hashCode => Object.hash(
+    name,
+    position,
+    online,
+    camera,
+    sensor,
+    seenByCamera,
+    openPercent,
+  );
 
   @override
   String toString() =>
       'GarageDoor($name, $position, online: $online, camera: $camera, '
-      'sensor: $sensor, seenByCamera: $seenByCamera)';
+      'sensor: $sensor, seenByCamera: $seenByCamera, '
+      'openPercent: $openPercent)';
 }
 
 /// A light on a smart plug, as the hub last saw it.

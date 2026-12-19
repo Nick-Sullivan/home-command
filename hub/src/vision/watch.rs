@@ -24,6 +24,8 @@ pub struct VisionStatus {
     pub state: State,
     /// Rows the door has travelled up from closed.
     pub travel: f64,
+    /// Roughly how far open, 0–100 (see [`super::Reading`]).
+    pub open_percent: Option<u8>,
     /// When the last frame was read.
     pub seen: Option<Instant>,
 }
@@ -33,6 +35,7 @@ impl Default for VisionStatus {
         Self {
             state: State::Unknown,
             travel: 0.0,
+            open_percent: None,
             seen: None,
         }
     }
@@ -144,6 +147,7 @@ pub async fn watch(
             status.send_replace(VisionStatus {
                 state: reading.state,
                 travel: reading.travel,
+                open_percent: reading.open_percent,
                 seen: Some(Instant::now()),
             });
             publish(reading.state, &mut last);
@@ -170,7 +174,10 @@ pub async fn watch(
                 mismatch_since = Some(Instant::now());
             }
         }
-        status.send_modify(|s| s.state = State::Unknown);
+        status.send_modify(|s| {
+            s.state = State::Unknown;
+            s.open_percent = None;
+        });
         publish(State::Unknown, &mut last);
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(60));

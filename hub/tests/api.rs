@@ -275,6 +275,7 @@ async fn garage_door_state_comes_from_the_watcher() {
             source: "sensor".into(),
             sensor: "closed".into(),
             camera_state: None,
+            open_percent: None,
             online: true,
             camera: Some("garage".into()),
         }
@@ -287,6 +288,7 @@ async fn the_camera_gives_the_state_while_it_sees_the_door() {
     let seen = |state, ago: u64| VisionStatus {
         state,
         travel: 40.0,
+        open_percent: Some(45),
         seen: std::time::Instant::now().checked_sub(Duration::from_secs(ago)),
     };
     let vision = Arc::new(tokio::sync::watch::Sender::new(VisionStatus::default()));
@@ -300,11 +302,14 @@ async fn the_camera_gives_the_state_while_it_sees_the_door() {
         ("opening", "camera", "closed")
     );
     assert_eq!(v.camera_state.as_deref(), Some("opening"));
-    // A camera gone quiet, or blinded, falls back to the sensor.
+    assert_eq!(v.open_percent, Some(45));
+    // A camera gone quiet, or blinded, falls back to the sensor, which
+    // can't tell how far open the door is.
     vision.send_replace(seen(State::Opening, 10));
     let v = door_view(&hub).await;
     assert_eq!((v.state.as_str(), v.source.as_str()), ("closed", "sensor"));
     assert_eq!(v.camera_state.as_deref(), Some("unknown"));
+    assert_eq!(v.open_percent, None);
     vision.send_replace(seen(State::Unknown, 0));
     assert_eq!(door_view(&hub).await.source, "sensor");
 }

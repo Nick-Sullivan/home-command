@@ -132,12 +132,18 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
     final error = _controller.error;
     final movingTo = _controller.movingTo;
     final known = door.online && door.position != DoorPosition.unknown;
-    final label = switch ((known, door.position)) {
+    final state = switch ((known, door.position)) {
       (false, _) || (_, DoorPosition.unknown) => 'Not responding',
       (_, DoorPosition.open) => 'Open',
       (_, DoorPosition.closed) => 'Closed',
       (_, DoorPosition.opening) => 'Opening',
       (_, DoorPosition.closing) => 'Closing',
+    };
+    // How far open, only partway: at the ends the state says it.
+    final label = switch (door.openPercent) {
+      final percent? when known && percent > 0 && percent < 100 =>
+        '$state · $percent%',
+      _ => state,
     };
     // A move under way: one sent from here, or one the camera sees.
     final moving =

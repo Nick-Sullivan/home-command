@@ -744,6 +744,40 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('the state says how far open the door is, partway only', (
+      tester,
+    ) async {
+      GarageDoor seen(DoorPosition position, int? percent) => GarageDoor(
+        name: 'garage_door',
+        position: position,
+        online: true,
+        sensor: DoorPosition.closed,
+        seenByCamera: position,
+        openPercent: percent,
+      );
+      // Stopped partway.
+      final hub = await openDoor(tester, as: seen(DoorPosition.open, 60));
+      expect(stateText(tester), 'Open · 60%');
+
+      hub.door = seen(DoorPosition.opening, 45);
+      await tester.pump(const Duration(seconds: 3));
+      expect(stateText(tester), 'Opening · 45%');
+
+      // At the ends the state says it all.
+      hub.door = seen(DoorPosition.open, 100);
+      await tester.pump(const Duration(seconds: 3));
+      expect(stateText(tester), 'Open');
+      hub.door = seen(DoorPosition.closed, 0);
+      await tester.pump(const Duration(seconds: 3));
+      expect(stateText(tester), 'Closed');
+
+      // No percentage (the sensor's state, or an older hub).
+      hub.door = seen(DoorPosition.open, null);
+      await tester.pump(const Duration(seconds: 3));
+      expect(stateText(tester), 'Open');
+      await leave(tester);
+    });
+
     testWidgets('a move the camera sees shows, and polls quicker till done', (
       tester,
     ) async {

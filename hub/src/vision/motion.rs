@@ -112,6 +112,10 @@ pub struct Reading {
     /// Rows the door has travelled up from closed (about 0 to
     /// `full_travel`; it undercounts by up to a third).
     pub travel: f64,
+    /// Roughly how far open the door is: 0 closed, 100 fully open, and
+    /// travel over the full travel in between (1–99, reading low by up to
+    /// a third, since travel undercounts). `None` while unknown.
+    pub open_percent: Option<u8>,
     /// The camera's offset being undone, in pixels.
     pub dx: f64,
     pub dy: f64,
@@ -143,6 +147,13 @@ pub struct Detector {
     prev_t: Option<f64>,
     top_edge: Option<f64>,
     state: State,
+    // For the percentage only; the state never reads these.
+    /// Travel counts from closed, so it means nothing until the door has
+    /// been closed (a hub started with the door open doesn't know).
+    travel_known: bool,
+    /// What travel added up to at the last full open: a better scale than
+    /// `full_travel`, which travel undercounts.
+    full_open_travel: Option<f64>,
 }
 
 impl Detector {
@@ -170,6 +181,8 @@ impl Detector {
             prev_t: None,
             top_edge: None,
             state: State::Closed,
+            travel_known: false,
+            full_open_travel: None,
         }
     }
 
@@ -177,8 +190,25 @@ impl Detector {
         Reading {
             state,
             travel: self.travel,
+            open_percent: self.open_percent(state),
             dx: self.dx,
             dy: self.dy,
+        }
+    }
+
+    /// The ends are known for sure; partway is the travel, never shown as
+    /// an end, and only once it counts from closed.
+    fn open_percent(&self, state: State) -> Option<u8> {
+        match state {
+            State::Unknown => None,
+            State::Closed => Some(0),
+            State::Open if self.fully => Some(100),
+            _ if !self.travel_known => None,
+            _ => {
+                let full = self.full_open_travel.unwrap_or(self.framing.full_travel);
+                let share = self.travel / full * 100.0;
+                Some(share.round().clamp(1.0, 99.0) as u8)
+            }
         }
     }
 
@@ -285,6 +315,7 @@ impl Detector {
             self.rest = Some(Rest::Closed);
             self.travel = 0.0;
             self.fully = false;
+            self.travel_known = true;
         } else {
             // Travel undercounts (66–98 of 110 rows at a full open), so
             // fully open is an edge at the top plus at least half the travel.
@@ -293,6 +324,9 @@ impl Detector {
             self.fully = last == Some(Move::Opening)
                 && top.is_some_and(|row| row <= self.framing.top)
                 && self.travel >= FULLY * self.framing.full_travel;
+            if self.fully && self.travel_known {
+                self.full_open_travel = Some(self.travel);
+            }
         }
     }
 
@@ -317,6 +351,7 @@ impl Detector {
         if self.rest.is_none() {
             // Cold start: the sensor is right about a door at rest.
             self.rest = Some(if closed { Rest::Closed } else { Rest::Open });
+            self.travel_known = closed;
         }
         // The sensor is right about a door on the floor: it resets drift and
         // ends a close the moment the door is down.
@@ -329,6 +364,7 @@ impl Detector {
             self.rest = Some(Rest::Closed);
             self.travel = 0.0;
             self.fully = false;
+            self.travel_known = true;
         }
 
         if shift < -START {
@@ -470,6 +506,17 @@ mod tests {
         /// The detector's state changes, with when they happened.
         fn run(&self, detector: &mut Detector) -> Vec<(f64, State)> {
             let mut changes: Vec<(f64, State)> = Vec::new();
+            for (t, r) in self.readings(detector) {
+                if changes.last().is_none_or(|(_, s)| *s != r.state) {
+                    changes.push((t, r.state));
+                }
+            }
+            changes
+        }
+
+        /// Every frame's reading, with its time.
+        fn readings(&self, detector: &mut Detector) -> Vec<(f64, Reading)> {
+            let mut out = Vec::new();
             for (i, &(row, dx, blown)) in self.frames.iter().enumerate() {
                 let t = i as f64 / 20.0;
                 let mut g = door_frame(row, dx);
@@ -481,12 +528,9 @@ mod tests {
                 } else {
                     Position::Open
                 };
-                let r = detector.update(&g, 1_000_000.0 + t, Some(sensor));
-                if changes.last().is_none_or(|(_, s)| *s != r.state) {
-                    changes.push((t, r.state));
-                }
+                out.push((t, detector.update(&g, 1_000_000.0 + t, Some(sensor))));
             }
-            changes
+            out
         }
     }
 
@@ -556,5 +600,71 @@ mod tests {
             [Closed, Opening, Open, Closing, Closed],
             "{changes:?}"
         );
+    }
+
+    /// The percentage at the end of each run of one state.
+    fn percents_by_state(readings: &[(f64, Reading)]) -> Vec<(State, Option<u8>)> {
+        let mut out: Vec<(State, Option<u8>)> = Vec::new();
+        for (_, r) in readings {
+            match out.last_mut() {
+                Some((s, p)) if *s == r.state => *p = r.open_percent,
+                _ => out.push((r.state, r.open_percent)),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_percentage_is_exact_at_the_ends_and_rises_while_opening() {
+        let scene = Scene::new()
+            .hold(CLOSED_ROW, 3.0)
+            .travel(CLOSED_ROW, OPEN_ROW, 15.0)
+            .hold(OPEN_ROW, 6.0)
+            .travel(OPEN_ROW, CLOSED_ROW, 15.0)
+            .hold(CLOSED_ROW, 5.0);
+        let readings = scene.readings(&mut Detector::new(framing()));
+        use State::*;
+        let ends = percents_by_state(&readings);
+        assert_eq!(ends[0], (Closed, Some(0)), "{ends:?}");
+        assert_eq!(ends[2], (Open, Some(100)), "{ends:?}");
+        assert_eq!(ends[4], (Closed, Some(0)), "{ends:?}");
+        let opening: Vec<u8> = readings
+            .iter()
+            .filter(|(_, r)| r.state == Opening)
+            .map(|(_, r)| r.open_percent.unwrap())
+            .collect();
+        assert!(opening.windows(2).all(|w| w[1] >= w[0]), "{opening:?}");
+        assert!(opening.iter().all(|p| (1..=99).contains(p)), "{opening:?}");
+        assert!(*opening.last().unwrap() > 50, "{opening:?}");
+        // A close from fully open starts near the top, not at the
+        // undercounted travel.
+        let closing: Vec<u8> = readings
+            .iter()
+            .filter(|(_, r)| r.state == Closing)
+            .map(|(_, r)| r.open_percent.unwrap())
+            .collect();
+        assert!(closing[0] > 90, "{closing:?}");
+        assert!(closing.windows(2).all(|w| w[1] <= w[0]), "{closing:?}");
+    }
+
+    #[test]
+    fn a_door_stopped_halfway_is_partway_open() {
+        let scene = Scene::new()
+            .hold(CLOSED_ROW, 3.0)
+            .travel(CLOSED_ROW, 180.0, 8.0)
+            .hold(180.0, 5.0);
+        let readings = scene.readings(&mut Detector::new(framing()));
+        let (state, percent) = *percents_by_state(&readings).last().unwrap();
+        assert_eq!(state, State::Open);
+        let percent = percent.unwrap();
+        assert!((1..=99).contains(&percent), "{percent}");
+    }
+
+    #[test]
+    fn a_hub_started_with_the_door_open_doesnt_guess() {
+        let scene = Scene::new().hold(180.0, 5.0);
+        let readings = scene.readings(&mut Detector::new(framing()));
+        let (state, percent) = *percents_by_state(&readings).last().unwrap();
+        assert_eq!((state, percent), (State::Open, None));
     }
 }

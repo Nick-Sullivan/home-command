@@ -250,7 +250,8 @@ impl fmt::Display for Score {
 }
 
 /// Runs the detector over a clip and scores it. With `dump`, writes each
-/// frame's reading there (seconds, state, travel, camera offset, sensor).
+/// frame's reading there (seconds, state, travel, percent open, camera
+/// offset, sensor).
 pub fn evaluate(
     clip: &Clip,
     ffmpeg: &Path,
@@ -267,10 +268,11 @@ pub fn evaluate(
             let sensor = sensor.map_or("?".into(), |p| p.to_string());
             writeln!(
                 out,
-                "{:7.2} {:8} {:6.1} {:+6.1} {:+6.1} {sensor}",
+                "{:7.2} {:8} {:6.1} {:>4} {:+6.1} {:+6.1} {sensor}",
                 t - t0,
                 r.state.to_string(),
                 r.travel,
+                r.open_percent.map_or("-".into(), |p| p.to_string()),
                 r.dx,
                 r.dy
             )?;

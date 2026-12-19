@@ -15,12 +15,14 @@
 //! - `POST /api/cameras/{name}/webrtc` with `{"type":"offer","sdp":...}`
 //!   → go2rtc's `{"type":"answer","sdp":...}`. go2rtc puts its ICE
 //!   candidates in the answer, so one round trip is the whole handshake.
-//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"opening"|"closing"|"unknown", "source": "camera"|"sensor", "sensor": "open"|"closed"|"unknown", "camera_state": "closing"|...|"unknown"|null, "online": true, "camera": "garage"}`
+//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"opening"|"closing"|"unknown", "source": "camera"|"sensor", "sensor": "open"|"closed"|"unknown", "camera_state": "closing"|...|"unknown"|null, "open_percent": 45|null, "online": true, "camera": "garage"}`
 //!   (`state` is the camera's view while it has one, otherwise the
 //!   opener's sensor, which only knows open or closed; `source` says which.
 //!   `sensor` and `camera_state` are each one's own reading: `camera_state`
 //!   is `unknown` while the camera has no recent picture, and null if no
-//!   camera watches the door. `online` is whether the opener answers.
+//!   camera watches the door. `open_percent` is roughly how far open the
+//!   door is (0 closed, 100 fully open, rough in between), only while
+//!   `state` comes from the camera. `online` is whether the opener answers.
 //!   `camera` is the camera that shows the door, or null)
 //! - `POST /api/garage-door` with `{"action":"open"|"close"}` and an
 //!   `X-Sent-At` header (when the phone sent it, unix milliseconds) → the
@@ -326,6 +328,10 @@ pub struct GarageDoorView {
     /// `unknown` while it has no recent picture. `None` if no camera watches
     /// the door.
     pub camera_state: Option<String>,
+    /// Roughly how far open the door is, 0–100, while `state` comes from
+    /// the camera (the sensor can't tell); `None` otherwise, and while the
+    /// camera doesn't know (a hub started with the door partway open).
+    pub open_percent: Option<u8>,
     /// Whether the opener answers.
     pub online: bool,
     /// The camera that shows the door, if one is set.
@@ -337,20 +343,21 @@ const CAMERA_FRESH: Duration = Duration::from_secs(3);
 
 fn view(door: &GarageDoor, status: DoorStatus) -> GarageDoorView {
     let sensor = status.position.map_or("unknown".into(), |p| p.to_string());
-    let camera = door
-        .vision
-        .as_ref()
-        .map(|v| v.borrow().trusted(CAMERA_FRESH));
-    let (state, source) = match camera.flatten() {
-        Some(state) => (state.to_string(), "camera"),
-        None => (sensor.clone(), "sensor"),
+    let camera = door.vision.as_ref().map(|v| {
+        let v = v.borrow();
+        v.trusted(CAMERA_FRESH).map(|state| (state, v.open_percent))
+    });
+    let (state, source, open_percent) = match camera.flatten() {
+        Some((state, percent)) => (state.to_string(), "camera", percent),
+        None => (sensor.clone(), "sensor", None),
     };
     GarageDoorView {
         name: door.name.clone(),
         state,
         source: source.into(),
         sensor,
-        camera_state: camera.map(|c| c.map_or("unknown".into(), |s| s.to_string())),
+        camera_state: camera.map(|c| c.map_or("unknown".into(), |(s, _)| s.to_string())),
+        open_percent,
         online: status.online,
         camera: door.camera.clone(),
     }

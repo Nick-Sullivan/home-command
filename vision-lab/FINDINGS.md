@@ -56,6 +56,13 @@ landed. It can't tell opening from open, or closing from open.
 - **Fully open** means the edge stopped at the top and the door travelled at
   least half the full distance. The travel undercounts: a full open adds up
   to only 66–98 of 110 rows.
+- **Percent open** (`open_percent` in the API, shown in the app while the
+  door is partway): 0 closed and 100 fully open, which are sure; in
+  between, travel over the travel of the last full open (`full_travel`
+  until there's been one), capped at 1–99. Rough: on the clips a first open
+  climbs to about 79% before snapping to 100%, and a close can stall at
+  around 40% before snapping to 0. A hub started with the door open
+  doesn't know, so it shows none until the door has been closed.
 - **The edge** is used only near the top. It catches a close from fully open
   (only a sliver of door shows, so panel shift is slow there), and it keeps
   that close going while panel shift is weak.

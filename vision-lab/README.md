@@ -18,7 +18,8 @@ footage of the garage.
 2. Label it: `uv run label.py <name>`, then write `data/<name>/labels.csv`
    from the sheets (below).
 3. Score the hub's detector on every clip, from the repo root:
-   `cargo vision-eval`. It fails if any clip gets a state change wrong
+   `cargo vision-eval`. It fails if any clip gets a state change wrong,
+   or the percentage more than 12 points off on average
    (`cargo vision-eval <name> --dump <name>` prints that clip frame by
    frame). If one does, change `hub/src/vision/` until every clip passes,
    then `cargo test`.
@@ -119,6 +120,14 @@ panel shift; `uv run align.py <name>` prints the camera offset.
 Labels are read from the kymograph and checked at 0.25 s on the sheets
 (`label.py --step 0.25 --from ... --to ...`) where a move starts slowly: the
 kymograph alone put the night clip's start a second late.
+
+To check labels by eye, `uv run view.py <name>` writes
+`data/<name>/labelled.mp4`: the clip with the label, the live detector's state
+and the sensor under the picture. Run `uv run percent.py <name>` first to
+label how far open the door is while it moves, measured from its bottom edge;
+the video then shows that too, with a yellow line at the edge. After dark the
+edge is faint, so it's looked for near the opener's usual timing: trust those
+clips to about 5%. If the camera is moved, add its new columns to `CAMERA`.
 
 `labels.csv` has one row per stretch, with no commas in the note:
 

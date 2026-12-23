@@ -1,8 +1,8 @@
 //! The door's state from its frames: the vision lab's `motion` method
 //! (`MotionStates` in `evaluate.py`, with the guard and alignment it
-//! inherits from `RobustStates`). Same constants, same order of steps: the
-//! lab's scorecard holds for this code, and `cargo hub vision eval`
-//! re-checks it on the recorded clips.
+//! inherits from `RobustStates`), plus two things the lab's version doesn't
+//! have: the way back from a false opening, and the percentage from the
+//! bottom edge. `cargo vision-eval` checks it on the recorded clips.
 //!
 //! - **Moves come from panel shift:** how far the door's pattern moved over
 //!   the last half second starts and reverses moves. Added up, it gives the
@@ -12,7 +12,13 @@
 //!   sliver of door is in view then, so panel shift is slow), keeps that
 //!   close going while panel shift is weak near the top, and says whether an
 //!   open that stopped is fully open.
-//! - **Meross** saying closed resets the travel and ends a close.
+//! - **Meross** saying closed resets the travel and ends a close. If it keeps
+//!   saying closed for [`BELIEVE_CLOSED`] while the state says otherwise, and
+//!   the door looks as it did when it was last closed, it's closed: the
+//!   opening was a false one. The look is what keeps a sensor stuck on closed
+//!   from hiding an open door.
+//! - **How far open** follows the bottom edge while it's in view and close to
+//!   where the panels' movement puts the door, and that movement otherwise.
 //! - **Guard:** a blown-out frame, or one unlike the scene half a second
 //!   earlier (a hand over the lens, a light switched on), is skipped, and the
 //!   state holds; after [`BLIND_UNKNOWN`] of them it's unknown.
@@ -27,7 +33,7 @@ use serde::Serialize;
 use super::Framing;
 use super::align::{self, Align};
 use super::frame::{self, Gray};
-use super::signals::{EdgeTracker, panel_shift, shift_profile};
+use super::signals::{EdgeTracker, correlation, panel_shift, shift_profile};
 use crate::meross::Position;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -93,6 +99,22 @@ const EDGE_MOVE: f64 = 1.0;
 /// Rows an edge near the top must come down to start a close.
 const RISE: f64 = 2.0;
 
+// A false opening.
+/// Seconds the sensor must say closed, with the door looking closed, to
+/// overrule the state. A real opening shows on the sensor within its 5 s poll.
+const BELIEVE_CLOSED: f64 = 8.0;
+/// How well the door's pattern must match the closed door's. On the clips a
+/// door over 5% open never passes 0.4; a closed one is mostly over 0.8.
+const LOOKS_CLOSED: f64 = 0.6;
+/// A closed door's pattern is only learnt from a steady picture: one that
+/// matches the picture SHIFT_LAG earlier this well.
+const STEADY: f64 = 0.9;
+
+/// The edge is believed about how far open the door is only within this many
+/// points of where the panels' movement puts it: further off, it's a seam or
+/// something outside.
+const EDGE_NEAR: f64 = 12.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rest {
     Closed,
@@ -112,9 +134,9 @@ pub struct Reading {
     /// Rows the door has travelled up from closed (about 0 to
     /// `full_travel`; it undercounts by up to a third).
     pub travel: f64,
-    /// Roughly how far open the door is: 0 closed, 100 fully open, and
-    /// travel over the full travel in between (1–99, reading low by up to
-    /// a third, since travel undercounts). `None` while unknown.
+    /// Roughly how far open the door is: 0 closed, 100 fully open, and 1–99
+    /// in between, from the bottom edge where it can be seen. `None` while
+    /// unknown.
     pub open_percent: Option<u8>,
     /// The camera's offset being undone, in pixels.
     pub dx: f64,
@@ -154,6 +176,18 @@ pub struct Detector {
     /// What travel added up to at the last full open: a better scale than
     /// `full_travel`, which travel undercounts.
     full_open_travel: Option<f64>,
+    /// How far open, in percent.
+    open: f64,
+    /// When the current move started, and the percentage then.
+    began: (f64, f64),
+    /// The edge's row when the door is fully open, once seen.
+    top_row: Option<f64>,
+    // For a false opening.
+    /// The door's pattern when it was last closed.
+    closed_look: Option<Vec<f64>>,
+    /// Since when the sensor and the door's look have both said closed while
+    /// the state says otherwise.
+    closed_since: Option<f64>,
 }
 
 impl Detector {
@@ -183,6 +217,11 @@ impl Detector {
             state: State::Closed,
             travel_known: false,
             full_open_travel: None,
+            open: 0.0,
+            began: (0.0, 0.0),
+            top_row: None,
+            closed_look: None,
+            closed_since: None,
         }
     }
 
@@ -196,19 +235,15 @@ impl Detector {
         }
     }
 
-    /// The ends are known for sure; partway is the travel, never shown as
-    /// an end, and only once it counts from closed.
+    /// The ends are known for sure; partway is never shown as an end, and
+    /// only once the door has been closed (or fully open) to count from.
     fn open_percent(&self, state: State) -> Option<u8> {
         match state {
             State::Unknown => None,
             State::Closed => Some(0),
             State::Open if self.fully => Some(100),
             _ if !self.travel_known => None,
-            _ => {
-                let full = self.full_open_travel.unwrap_or(self.framing.full_travel);
-                let share = self.travel / full * 100.0;
-                Some(share.round().clamp(1.0, 99.0) as u8)
-            }
+            _ => Some(self.open.round().clamp(1.0, 99.0) as u8),
         }
     }
 
@@ -236,7 +271,7 @@ impl Detector {
             return self.reading(self.state);
         }
         if self.skipped > 0 {
-            self.after_blind();
+            self.after_blind(t);
             self.skipped = 0;
             self.blind_since = None;
         }
@@ -295,16 +330,25 @@ impl Detector {
         }
     }
 
-    /// After skipped frames: don't measure across the gap.
-    fn after_blind(&mut self) {
+    /// After skipped frames: don't measure across the gap. A door that was
+    /// moving is taken to have carried on at its speed so far.
+    fn after_blind(&mut self, t: f64) {
+        if let (Some(_), Some(since)) = (self.moving, self.blind_since)
+            && since - self.began.0 > 1.0
+        {
+            let speed = (self.open - self.began.1) / (since - self.began.0);
+            let gap = (t - since).min(BLIND_UNKNOWN);
+            self.open = (self.open + speed * gap).clamp(0.0, 100.0);
+        }
         self.past.clear();
         self.prev_t = None;
         // Blind frames are not evidence of stillness.
         self.still_since = None;
     }
 
-    fn start(&mut self, m: Move) {
+    fn start(&mut self, m: Move, t: f64) {
         self.moving = Some(m);
+        self.began = (t, self.open);
         self.still_since = None;
         self.run = 0;
     }
@@ -312,10 +356,7 @@ impl Detector {
     fn stop(&mut self) {
         let last = self.moving.take();
         if last == Some(Move::Closing) && self.travel < CLOSED_TRAVEL {
-            self.rest = Some(Rest::Closed);
-            self.travel = 0.0;
-            self.fully = false;
-            self.travel_known = true;
+            self.set_closed();
         } else {
             // Travel undercounts (66–98 of 110 rows at a full open), so
             // fully open is an edge at the top plus at least half the travel.
@@ -327,7 +368,68 @@ impl Detector {
             if self.fully && self.travel_known {
                 self.full_open_travel = Some(self.travel);
             }
+            if self.fully {
+                self.open = 100.0;
+                self.top_row = self.tracker.row.or(self.top_row);
+            }
         }
+    }
+
+    /// The door is closed and still: everything counts from here.
+    fn set_closed(&mut self) {
+        self.moving = None;
+        self.rest = Some(Rest::Closed);
+        self.travel = 0.0;
+        self.fully = false;
+        self.travel_known = true;
+        self.open = 0.0;
+        self.closed_since = None;
+    }
+
+    /// Learns what the closed door looks like, or, if the state says it isn't
+    /// closed, whether the sensor and that look have both said it is for long
+    /// enough to overrule it.
+    fn check_closed(&mut self, now: &[f64], steady: bool, closed: bool, t: f64) {
+        if self.moving.is_none() && self.rest == Some(Rest::Closed) {
+            self.closed_since = None;
+            if closed && steady {
+                self.closed_look = Some(now.to_vec());
+            }
+            return;
+        }
+        let looks_closed = self
+            .closed_look
+            .as_ref()
+            .is_some_and(|look| correlation(look, now) >= LOOKS_CLOSED);
+        if !(closed && looks_closed) {
+            self.closed_since = None;
+        } else if t - *self.closed_since.get_or_insert(t) >= BELIEVE_CLOSED {
+            self.set_closed();
+            self.run = 0;
+        }
+    }
+
+    /// Moves the percentage on by the panels' movement (rows, up positive),
+    /// then onto the edge if that's believable. It never goes back during a
+    /// move.
+    fn follow(&mut self, moving: Move, rows: f64) {
+        let full = self.full_open_travel.unwrap_or(self.framing.full_travel);
+        let before = self.open;
+        let mut open = before + rows / full * 100.0;
+        if let Some(row) = self.tracker.row
+            && self.tracker.weak == 0
+        {
+            let top = self.top_row.unwrap_or(self.framing.edge_rows.0 as f64);
+            let edge = 100.0 - (row - top) / self.framing.full_travel * 100.0;
+            if (edge - open).abs() <= EDGE_NEAR {
+                open = edge;
+            }
+        }
+        self.open = match moving {
+            Move::Opening => open.max(before),
+            Move::Closing => open.min(before),
+        }
+        .clamp(0.0, 100.0);
     }
 
     fn step(&mut self, g: &Gray, t: f64, sensor: Option<Position>) -> State {
@@ -339,11 +441,13 @@ impl Detector {
         }
         let (t0, before) = self.past.front().expect("just pushed");
         let measured = t - t0 > SHIFT_LAG * 0.8;
+        let now = self.past.back().expect("just pushed").1.clone();
         let shift = if measured {
-            panel_shift(before, &self.past.back().expect("just pushed").1).0
+            panel_shift(before, &now).0
         } else {
             0.0
         };
+        let steady = measured && correlation(before, &now) >= STEADY;
         let dt = self.prev_t.map_or(0.0, |prev| t - prev);
         self.prev_t = Some(t);
 
@@ -360,12 +464,10 @@ impl Detector {
             && (self.moving.is_some() || self.rest != Some(Rest::Closed))
             && (self.moving == Some(Move::Closing) || self.travel < CLOSED_TRAVEL * 2.0)
         {
-            self.moving = None;
-            self.rest = Some(Rest::Closed);
-            self.travel = 0.0;
-            self.fully = false;
-            self.travel_known = true;
+            self.set_closed();
         }
+        self.check_closed(&now, steady, closed, t);
+        let f = &self.framing;
 
         if shift < -START {
             self.run = self.run.min(0) - 1;
@@ -394,7 +496,7 @@ impl Detector {
                 Some(r) if r <= f.top + 10.0 => match self.top_edge {
                     None => self.top_edge = Some(r),
                     Some(first) if r - first >= RISE => {
-                        self.start(Move::Closing);
+                        self.start(Move::Closing, t);
                         self.top_edge = None;
                     }
                     Some(_) => {}
@@ -418,22 +520,24 @@ impl Detector {
                             && self.fully
                             && direction == Move::Opening);
                     if !impossible {
-                        self.start(direction);
+                        self.start(direction, t);
                     }
                 }
             }
             Some(moving) => {
                 self.travel = (self.travel - shift * dt / SHIFT_LAG)
                     .clamp(0.0, self.framing.full_travel * 1.2);
+                self.follow(moving, -shift * dt / SHIFT_LAG);
                 let against = match moving {
                     Move::Opening => self.run >= REVERSE_FRAMES && shift > REVERSE,
                     Move::Closing => -self.run >= REVERSE_FRAMES && shift < -REVERSE,
                 };
                 if against {
-                    self.start(match moving {
+                    let back = match moving {
                         Move::Opening => Move::Closing,
                         Move::Closing => Move::Opening,
-                    });
+                    };
+                    self.start(back, t);
                 } else if !measured {
                     // No shift history yet (after a blind spell).
                 } else if edge_moving {
@@ -468,11 +572,16 @@ mod tests {
     /// sensor's reading (closed only once the door is right down).
     struct Scene {
         frames: Vec<(f64, f64, bool)>,
+        /// Says closed whatever the door does.
+        sensor_stuck: bool,
     }
 
     impl Scene {
         fn new() -> Self {
-            Self { frames: Vec::new() }
+            Self {
+                frames: Vec::new(),
+                sensor_stuck: false,
+            }
         }
         fn hold(mut self, row: f64, secs: f64) -> Self {
             for _ in 0..(secs * 20.0) as usize {
@@ -493,6 +602,10 @@ mod tests {
             for f in &mut self.frames[(from * 20.0) as usize..] {
                 f.1 = dx;
             }
+            self
+        }
+        fn sensor_stuck_on_closed(mut self) -> Self {
+            self.sensor_stuck = true;
             self
         }
         fn blown_out(mut self, from: f64, secs: f64) -> Self {
@@ -523,7 +636,7 @@ mod tests {
                 if blown {
                     g.data.iter_mut().for_each(|v| *v = 255.0);
                 }
-                let sensor = if row >= CLOSED_ROW {
+                let sensor = if self.sensor_stuck || row >= CLOSED_ROW {
                     Position::Closed
                 } else {
                     Position::Open
@@ -583,6 +696,39 @@ mod tests {
         let changes = scene.run(&mut Detector::new(framing()));
         use State::*;
         assert_eq!(states(&changes), [Closed, Unknown, Closed], "{changes:?}");
+    }
+
+    /// 22 Dec 2026: a false opening after dark, then "open" for an hour with
+    /// the sensor saying closed all along.
+    #[test]
+    fn a_false_opening_is_put_right_by_the_sensor() {
+        // Something looks like the door going up; then the picture is back.
+        let scene = Scene::new()
+            .hold(CLOSED_ROW, 5.0)
+            .travel(CLOSED_ROW, 190.0, 6.0)
+            .hold(CLOSED_ROW, 20.0)
+            .blown_out(11.0, 1.0)
+            .sensor_stuck_on_closed();
+        let readings = scene.readings(&mut Detector::new(framing()));
+        let at = |t: f64| readings[(t * 20.0) as usize].1;
+        assert_eq!(at(14.5).state, State::Open);
+        assert!(at(14.5).travel > CLOSED_TRAVEL * 2.0, "{:?}", at(14.5));
+        let end = at(22.0);
+        assert_eq!((end.state, end.open_percent), (State::Closed, Some(0)));
+    }
+
+    #[test]
+    fn a_sensor_stuck_on_closed_doesnt_hide_an_open_door() {
+        for stop in [OPEN_ROW, 190.0] {
+            let scene = Scene::new()
+                .hold(CLOSED_ROW, 5.0)
+                .travel(CLOSED_ROW, stop, 12.0)
+                .hold(stop, 30.0)
+                .sensor_stuck_on_closed();
+            let changes = scene.run(&mut Detector::new(framing()));
+            use State::*;
+            assert_eq!(states(&changes), [Closed, Opening, Open], "{changes:?}");
+        }
     }
 
     #[test]

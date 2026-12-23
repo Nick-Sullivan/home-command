@@ -2,8 +2,9 @@
 //! and labelled in their `labels.csv`, with the same scorecard as the lab's
 //! `evaluate.py`: per clip, the share of frames in the right state
 //! (ignoring [`TOLERANCE`] either side of each labelled change), how often
-//! the state changed against how often it should have, and how long each
-//! change took to show.
+//! the state changed against how often it should have, how long each change
+//! took to show, and how far off the percentage was during moves, if the clip
+//! has a `percent.csv` (`vision-lab/percent.py`).
 //!
 //! The clips are personal footage and stay on the laptop
 //! (`vision-lab/data/`, gitignored).
@@ -22,6 +23,9 @@ use crate::meross::Position;
 
 /// Seconds either side of a labelled change that aren't scored.
 pub const TOLERANCE: f64 = 0.3;
+
+/// Average points the percentage may be off by over a clip's moves.
+pub const PERCENT_OFF: f64 = 12.0;
 
 /// The labelled clips in `data`, by name.
 pub fn labelled(data: &Path) -> Result<Vec<String>> {
@@ -58,6 +62,8 @@ pub struct Clip {
     /// The opener's sensor alongside: (Unix seconds, reading).
     pub sensor: Vec<(f64, Option<Position>)>,
     pub labels: Vec<Segment>,
+    /// How far open the door is: (seconds from the first frame, percent).
+    pub percent: Vec<(f64, f64)>,
 }
 
 impl Clip {
@@ -69,6 +75,7 @@ impl Clip {
             times: frame_times(ffmpeg, &video)?,
             sensor: sensor_csv(&dir.join("meross.csv"))?,
             labels: labels_csv(&dir.join("labels.csv"))?,
+            percent: percent_csv(&dir.join("percent.csv"))?,
             video,
         })
     }
@@ -83,6 +90,16 @@ impl Clip {
             state = reading;
         }
         state
+    }
+
+    /// The labelled percentage at `rel` s, while the door is moving.
+    fn percent_at(&self, rel: f64) -> Option<f64> {
+        let (state, _) = self.label_at(rel);
+        if state != "opening" && state != "closing" {
+            return None;
+        }
+        let i = self.percent.partition_point(|&(t, _)| t < rel - 0.001);
+        self.percent.get(i).map(|&(_, p)| p)
     }
 
     /// The labelled state at `rel` s, and whether it's within TOLERANCE of a
@@ -145,6 +162,25 @@ fn sensor_csv(path: &Path) -> Result<Vec<(f64, Option<Position>)>> {
             Some((when.trim().parse().ok()?, position))
         })
         .collect())
+}
+
+/// `time_s,percent,...`; empty if the clip has none.
+fn percent_csv(path: &Path) -> Result<Vec<(f64, f64)>> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    text.lines()
+        .skip(1)
+        .map(|line| {
+            let mut cols = line.split(',').map(|c| c.trim().parse::<f64>());
+            match (cols.next(), cols.next()) {
+                (Some(Ok(t)), Some(Ok(percent))) => Ok((t, percent)),
+                _ => bail!("bad line {line:?} in {}", path.display()),
+            }
+        })
+        .collect()
 }
 
 /// `start_s,end_s,state,...`; notes (the last column) never hold commas.
@@ -218,12 +254,16 @@ pub struct Score {
     pub expected_changes: usize,
     /// Per labelled change: from, to, and how late it showed (`None`: never).
     pub latencies: Vec<(String, String, Option<f64>)>,
+    /// Points the percentage was off by during moves: average and worst.
+    pub percent_off: Option<(f64, f64)>,
 }
 
 impl Score {
-    /// Every labelled change seen, and no others.
+    /// Every labelled change seen, no others, and the percentage about right.
     pub fn passes(&self) -> bool {
-        self.changes == self.expected_changes && self.latencies.iter().all(|(_, _, d)| d.is_some())
+        self.changes == self.expected_changes
+            && self.latencies.iter().all(|(_, _, d)| d.is_some())
+            && self.percent_off.is_none_or(|(mean, _)| mean <= PERCENT_OFF)
     }
 }
 
@@ -245,7 +285,11 @@ impl fmt::Display for Score {
             self.changes,
             self.expected_changes,
             lat.join(", ")
-        )
+        )?;
+        if let Some((mean, worst)) = self.percent_off {
+            write!(f, "; percent off by {mean:.1} (worst {worst:.0})")?;
+        }
+        Ok(())
     }
 }
 
@@ -261,6 +305,7 @@ pub fn evaluate(
     let mut detector = Detector::new(framing.clone());
     let t0 = *clip.times.first().context("no frames")?;
     let mut states: Vec<(f64, State)> = Vec::with_capacity(clip.times.len());
+    let mut off: Vec<f64> = Vec::new();
     for (gray, &t) in Decoder::start(ffmpeg, &clip.video)?.zip(&clip.times) {
         let sensor = clip.sensor_at(t);
         let r = detector.update(&gray, t, sensor);
@@ -278,6 +323,9 @@ pub fn evaluate(
             )?;
         }
         states.push((t - t0, r.state));
+        if let (Some(want), Some(got)) = (clip.percent_at(t - t0), r.open_percent) {
+            off.push((f64::from(got) - want).abs());
+        }
     }
     if states.is_empty() {
         bail!("{}: no frames decoded", clip.name);
@@ -310,6 +358,10 @@ pub fn evaluate(
         changes,
         expected_changes: clip.labels.len() - 1,
         latencies,
+        percent_off: (!off.is_empty()).then(|| {
+            let mean = off.iter().sum::<f64>() / off.len() as f64;
+            (mean, off.iter().copied().fold(0.0, f64::max))
+        }),
     })
 }
 

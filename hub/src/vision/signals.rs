@@ -68,7 +68,8 @@ pub struct EdgeTracker {
     /// Rows per frame, smoothed.
     pub speed: f64,
     pub strength: f64,
-    weak: u32,
+    /// Frames in a row it has coasted for, unseen.
+    pub weak: u32,
     /// Where it was last dropped.
     pub lost_at: Option<f64>,
 }
@@ -192,7 +193,8 @@ pub fn panel_shift(before: &[f64], after: &[f64]) -> (f64, f64) {
     (best_s as f64 + off, best)
 }
 
-fn correlation(a: &[f64], b: &[f64]) -> f64 {
+/// How alike two profiles are: 1 the same, around 0 unrelated.
+pub fn correlation(a: &[f64], b: &[f64]) -> f64 {
     let ma = a.iter().sum::<f64>() / a.len() as f64;
     let mb = b.iter().sum::<f64>() / b.len() as f64;
     let (mut dot, mut na, mut nb) = (0.0, 0.0, 0.0);

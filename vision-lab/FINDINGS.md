@@ -40,8 +40,9 @@ door still was 0.42 rows, against a threshold of 0.5.
 
 "Right" is the share of frames in the labelled state, not counting 0.3 s
 either side of each change. A negative time means the state changed slightly
-before the label, which is within labelling accuracy. The Python lab and the
-Rust port give identical scores.
+before the label, which is within labelling accuracy. The Python lab gives the
+same states, but not the percentage or the way back from a false opening
+(below): those are only in the Rust.
 
 For comparison, the opener's sensor said "closed" 1.4–2.5 s after the door
 landed. It can't tell opening from open, or closing from open.
@@ -57,16 +58,24 @@ landed. It can't tell opening from open, or closing from open.
   least half the full distance. The travel undercounts: a full open adds up
   to only 66–98 of 110 rows.
 - **Percent open** (`open_percent` in the API, shown in the app while the
-  door is partway): 0 closed and 100 fully open, which are sure; in
-  between, travel over the travel of the last full open (`full_travel`
-  until there's been one), capped at 1–99. Rough: on the clips a first open
-  climbs to about 79% before snapping to 100%, and a close can stall at
-  around 40% before snapping to 0. A hub started with the door open
-  doesn't know, so it shows none until the door has been closed.
+  door is partway): 0 closed and 100 fully open, which are sure; in between,
+  the bottom edge's row while it's in view and within 12 points of where
+  panel shift puts the door, and panel shift otherwise. Panel shift alone
+  undercounted, by up to 50 points on a bright-day close. Now it's 1–4 points
+  off on average, and 11 on `night-bump`, whose lens was covered mid-move. A
+  hub started with the door open doesn't know, so it shows none until the
+  door has been closed.
 - **The edge** is used only near the top. It catches a close from fully open
   (only a sliver of door shows, so panel shift is slow there), and it keeps
   that close going while panel shift is weak.
 - **Meross "closed"** resets the travel and ends a close.
+- **A false opening** is undone once Meross has said closed for 8 s *and* the
+  door's pattern matches how it looked when last closed. On 22 Dec 2026 the
+  state was stuck on open for an hour: Meross was ignored once the false
+  opening had added up to 30 rows. The match keeps a sensor stuck on closed
+  from hiding an open door: over 5% open it never passed 0.4 on the clips,
+  against 0.6 needed. Checked on false openings spliced from real footage;
+  not yet on a real one.
 - **Physics:** a closed door can only open, and a fully open one can only
   close.
 - **Guard:** a frame that's blown out, or unlike the scene 0.5 s earlier (a
@@ -100,6 +109,9 @@ check with `top` after the first release.
 ## Not yet known
 
 - **A door about 10–15 cm open reads as closed.** No clip has one.
+- **What starts a false opening.** Perhaps a light: in `night-light`, 2 s after
+  the garage light went off, panel shift read 5.9 rows with the door still. It
+  was ignored only because it was downwards and the door was closed.
 - **Settling takes 1.2–2.5 s.** The edge reaching the floor could report
   closed sooner.
 - **Not recorded yet:** a person standing in front of the door

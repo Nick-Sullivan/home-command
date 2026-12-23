@@ -12,8 +12,9 @@ footage of the garage.
 
 ## Adding a video
 
-1. Record it: `.\vision-lab\record.ps1 <name>` (below). You move the door
-   from the app.
+1. Get it: `.\vision-lab\pull.ps1` fetches what the hub recorded by itself
+   (below). Or record one: `.\vision-lab\record.ps1 <name>`; you move the
+   door from the app.
 2. Label it: `uv run label.py <name>`, then write `data/<name>/labels.csv`
    from the sheets (below).
 3. Score the hub's detector on every clip, from the repo root:
@@ -26,6 +27,24 @@ footage of the garage.
 
 The camera's framing (`[[vision]]` in hub.toml) only needs measuring again
 if the camera is moved for good; a bump is undone by the detector.
+
+## The hub's own recordings
+
+With `record_minutes` set in `[[vision]]` (hub.toml), the hub records a clip
+whenever the camera says the door is moving, rightly or not, or the opener's
+sensor changes. A clip starts a minute before that and ends once the door has
+been still for 30 s, or at `record_minutes`. The hub keeps up to 500 MB and
+deletes the oldest first (`hub/src/vision/record.rs`).
+
+```powershell
+.\vision-lab\pull.ps1          # to data/<start, local time>/, then deletes them from the Pi
+```
+
+They hold the substream only, `meross.csv` (a reading every 5 s) and
+`camera.csv`: what the live detector said, frame by frame. Compare that with a
+replay (`--dump`): a replay starts fresh, so it can miss a mistake that built
+up over hours. A door that moves partway is missed if the camera misses it
+too. Clips without a `labels.csv` aren't scored.
 
 ## Record
 

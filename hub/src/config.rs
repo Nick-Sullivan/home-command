@@ -284,6 +284,10 @@ pub struct VisionDoor {
     pub bottom: f64,
     /// Rows of panel travel from closed to fully open.
     pub full_travel: f64,
+    /// Record the camera whenever the door moves, in clips of at most this
+    /// many minutes (kept on the hub; `vision-lab/pull.ps1` fetches them).
+    /// Unset: no recording.
+    pub record_minutes: Option<u32>,
 }
 
 impl VisionDoor {
@@ -322,6 +326,9 @@ impl VisionDoor {
                 "vision {}: top must be above bottom, and full_travel positive",
                 self.door
             );
+        }
+        if self.record_minutes.is_some_and(|m| !(2..=30).contains(&m)) {
+            bail!("vision {}: record_minutes must be 2 to 30", self.door);
         }
         Ok(())
     }
@@ -694,6 +701,10 @@ mod tests {
         assert_eq!((f.edge_rows, f.shift_rows), ((115, 245), (110, 232)));
         assert_eq!((f.top, f.bottom, f.full_travel), (135.0, 212.0, 110.0));
         assert!(Config::parse(NVR).unwrap().vision.is_empty());
+        assert_eq!(config.vision[0].record_minutes, None);
+        let text = format!("{NVR}\n{VISION}record_minutes = 5\n");
+        let config = Config::parse(&text).unwrap();
+        assert_eq!(config.vision[0].record_minutes, Some(5));
     }
 
     #[test]
@@ -721,6 +732,11 @@ mod tests {
                 "full_travel = 110",
                 "full_travel = 110\nfps = 5",
                 "unknown field",
+            ),
+            (
+                "full_travel = 110",
+                "full_travel = 110\nrecord_minutes = 1",
+                "2 to 30",
             ),
         ] {
             let text = format!("{NVR}\n{}", VISION.replace(from, to));

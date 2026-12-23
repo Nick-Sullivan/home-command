@@ -57,6 +57,42 @@ pub fn decode_args(input: &str, live: bool) -> Vec<String> {
     args
 }
 
+/// ffmpeg's arguments to copy the live `input`, not decoded, as Matroska on
+/// stdout, each frame stamped with its arrival time (Unix), as
+/// vision-lab/record.ps1 does. One frame per cluster, so every keyframe
+/// starts one and a clip can be cut there (ffmpeg otherwise packs a quiet
+/// scene's keyframes inside clusters).
+pub fn record_args(input: &str) -> Vec<String> {
+    [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-use_wallclock_as_timestamps",
+        "1",
+        "-rtsp_transport",
+        "tcp",
+        "-timeout",
+        "5000000",
+        "-i",
+        input,
+        "-map",
+        "0:v:0",
+        "-c",
+        "copy",
+        "-copyts",
+        "-f",
+        "matroska",
+        "-cluster_time_limit",
+        "1",
+        "-flush_packets",
+        "1",
+        "pipe:1",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 pub struct Frames {
     _child: Child,
     stdout: ChildStdout,

@@ -8,12 +8,15 @@
 //!
 //! Frames come from go2rtc's restream of the camera's substream through
 //! ffmpeg ([`source`]); [`watch`] runs the [`Detector`] on them and
-//! publishes the state.
+//! publishes the state. [`record`] keeps a clip of every move, to improve the
+//! detector with.
 
 pub mod align;
 pub mod eval;
 pub mod frame;
+pub mod mkv;
 pub mod motion;
+pub mod record;
 pub mod signals;
 pub mod source;
 pub mod watch;

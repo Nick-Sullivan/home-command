@@ -48,6 +48,8 @@ camera = "garage"        # shown on the door's screen in the app
 # top = 135                          # an edge at or above this row: fully open
 # bottom = 212                       # an edge lost at or below this row: at the floor
 # full_travel = 110                  # rows of panel travel, closed to fully open
+# record_minutes = 5                 # record a clip (at most this long) whenever the door
+#                                    # moves; vision-lab/pull.ps1 fetches them. Unset: off
 
 # Kasa smart plugs (HS110 and similar single-outlet plugs), one per light.
 # Local protocol on TCP 9999; no login.

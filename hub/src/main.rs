@@ -834,6 +834,18 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
         let vision = config.vision.iter().find(|v| v.door == door.name).map(|v| {
             let vision = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));
             info!(door = %door.name, camera = %v.camera, "watching garage door through its camera");
+            if let Some(minutes) = v.record_minutes {
+                let dir = state_dir.join("recordings");
+                info!(door = %door.name, dir = %dir.display(), minutes, "recording the garage door when it moves");
+                tokio::spawn(hub::vision::record::record(
+                    hub::vision::source::restream_url(&v.camera),
+                    dir,
+                    bus.subscribe(),
+                    status.subscribe(),
+                    vision.subscribe(),
+                    hub::vision::record::RecordOptions::new(minutes),
+                ));
+            }
             tokio::spawn(hub::vision::watch::watch(
                 door.name.clone(),
                 hub::vision::source::restream_url(&v.camera),

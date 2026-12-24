@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 jobs:
-  check:
+  check-hub:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
@@ -34,15 +34,39 @@ jobs:
         with:
           # Only main saves; tags restore what main saved.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          # discovery.rs needs a real LAN adapter with multicast.
-          cargo test -- --skip a_browser_finds_the_hub_then_sees_it_go
-          (cd deploy/pi/status && python3 -m unittest -v)
+      # The tools in mise.toml.
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.3.17
+      - run: mise run check-hub
 
-  # Alongside the checks rather than after them; publish waits for both.
+  check-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      # Flutter and Java, at the versions in app/mise.toml.
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.3.17
+          working_directory: app
+      # The Kotlin tests build the hub's relay code.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/pubspec.lock') }}
+          restore-keys: gradle-
+      - uses: actions/cache@v5
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ hashFiles('app/pubspec.lock') }}
+      - run: mise -C app run check
+
+  # Alongside the checks rather than after them; publish waits for all.
   build:
     runs-on: ubuntu-24.04-arm
     steps:
@@ -59,10 +83,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: jdx/mise-action@v4
+        with:
+          version: 2026.3.17
       - name: Build
         env:
           HUB_VERSION: ${{ github.ref_name }}   # shown on the status page
-        run: cargo build --release -p hub
+        run: mise run build-hub
       - name: Package
         run: |
           pkg=dist/pkg
@@ -85,7 +112,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [check, build]
+    needs: [check-hub, check-app, build]
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/download-artifact@v7

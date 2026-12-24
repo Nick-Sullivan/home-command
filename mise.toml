@@ -1,0 +1,44 @@
+# Tasks shared by this laptop and CI (.github/workflows/release.yml), and the
+# tools they need. See docs/deployment-rules.md. The app's are in
+# app/mise.toml: Flutter has no build for the ARM machine CI builds the hub on.
+# Rust's version is in rust-toolchain.toml.
+
+[tools]
+uv = "0.9.18"
+
+[tasks.check]
+description = "Everything that must pass before a push: the hub and the app"
+run = ["mise run check-hub", "mise -C app run check"]
+
+[tasks.check-hub]
+description = "Check the hub and the Pi's status page"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets -- -D warnings",
+  # discovery.rs needs a real LAN adapter with multicast; CI has none.
+  "cargo test{% if env.CI is defined %} -- --skip a_browser_finds_the_hub_then_sees_it_go{% endif %}",
+  "uv run --no-project --directory deploy/pi/status python -m unittest",
+]
+
+[tasks.build-hub]
+description = "Build the hub as the Pi runs it (CI does this on ARM)"
+run = "cargo build --release -p hub"
+
+[tasks.dev]
+description = "Run the hub and go2rtc on this laptop, with config/hub.toml"
+depends = ["dev-go2rtc", "dev-hub"]
+
+[tasks.dev-go2rtc]
+hide = true
+run = [
+  "cargo hub go2rtc-config --output config/go2rtc.streams.json",
+  "tools/go2rtc -c config/go2rtc.yaml -c config/go2rtc.streams.json",
+]
+run_windows = [
+  "cargo hub go2rtc-config --output config/go2rtc.streams.json",
+  "tools\\go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json",
+]
+
+[tasks.dev-hub]
+hide = true
+run = "cargo hub run"

@@ -15,7 +15,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await AppSettings.open();
   // The emulator has no camera to scan with, so debug builds also pair
-  // from a link: adb shell am start -S -n com.homecommand.app/.MainActivity
+  // from a link: adb shell am start -S
+  // -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity
   // -d '<the link hub pair prints>'.
   final startLink = kDebugMode ? await takeStartLink() : null;
   final network = networkChanges();

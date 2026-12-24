@@ -1,0 +1,57 @@
+# The app's tool versions and tasks, shared by this laptop and CI
+# (.github/workflows/release.yml). Run them in app/, or from the repo root
+# with `mise -C app run <task>`.
+
+[tools]
+flutter = "3.32.8"
+java = "temurin-17"
+
+[tasks.deps]
+description = "Fetch Dart packages"
+run = "flutter pub get --enforce-lockfile"
+
+[tasks.format]
+description = "Check formatting"
+depends = ["deps"]
+run = "dart format --output=none --set-exit-if-changed lib test"
+
+[tasks.analyze]
+description = "Run the analyzer"
+depends = ["deps"]
+run = "flutter analyze --no-pub"
+
+[tasks.test]
+description = "Run the Dart tests"
+depends = ["deps"]
+run = "flutter test --no-pub"
+
+# The Gradle wrapper isn't in git; Flutter writes it.
+[tasks.gradle-wrapper]
+hide = true
+depends = ["deps"]
+run = "flutter build apk --config-only --no-pub"
+
+# Against the hub's own relay code, which it builds with cargo. --rerun:
+# Gradle can't see when that code changed.
+[tasks.test-kotlin]
+description = "Run the Kotlin tests"
+depends = ["gradle-wrapper"]
+dir = "{{config_root}}/android"
+run = "./gradlew :app:testDebugUnitTest --rerun"
+run_windows = ".\\gradlew.bat :app:testDebugUnitTest --rerun"
+
+[tasks.check]
+description = "Everything that must pass before a push"
+depends = ["format", "analyze", "test", "test-kotlin"]
+
+[tasks.build-dev]
+description = "Build the .dev app for local installs"
+run = "flutter build apk --debug"
+
+# With several devices connected, set ANDROID_SERIAL to the phone's.
+# -r keeps the app's pairing. Don't use `flutter install`: it uninstalls first.
+[tasks.push-to-phone]
+description = "Build the .dev app and install it on the connected phone"
+depends = ["build-dev"]
+run = "adb install -r build/app/outputs/flutter-apk/app-debug.apk"
+run_windows = "%LOCALAPPDATA%\\Android\\Sdk\\platform-tools\\adb.exe install -r build/app/outputs/flutter-apk/app-debug.apk"

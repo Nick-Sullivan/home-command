@@ -121,10 +121,11 @@ Run the hub on this laptop against the real devices (stop the Pi's hub
 first, so the app finds only one):
 
 ```sh
-cargo hub go2rtc-config --output config/go2rtc.streams.json
-tools/go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json
-cargo hub run
+mise run dev
 ```
+
+That's go2rtc and the hub together; Ctrl+C stops both. [mise](https://mise.jdx.dev)
+installs the tools the tasks need, at the versions CI uses.
 
 `cargo hub` is `cargo run -q -p hub --`. The hub keeps its CA and paired
 phones in `state/`, so pair with `cargo hub pair <name>` here.
@@ -132,12 +133,12 @@ phones in `state/`, so pair with `cargo hub pair <name>` here.
 Before committing:
 
 ```sh
-cargo test
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-(cd app && dart format --set-exit-if-changed . && flutter analyze && flutter test)
+mise run check
 (cd terraform/remote && terraform fmt -check && terraform validate)
 ```
+
+`mise run check` is what CI runs, for the hub (`mise run check-hub`) and the app
+(`mise -C app run check`).
 
 The tests run offline, against recorded device traffic in
 `hub/tests/fixtures/` and fake devices on localhost.

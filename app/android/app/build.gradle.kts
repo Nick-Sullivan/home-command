@@ -20,7 +20,8 @@ android {
     // Pinned as in command_tower (Play's target-API requirement), so the
     // level doesn't track Flutter's default.
     compileSdk = 36
-    ndkVersion = flutter.ndkVersion
+    // The plugins (bonsoir, flutter_webrtc and others) need NDK 27.
+    ndkVersion = "27.0.12077973"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -32,11 +33,13 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.homecommand.app"
+        // Permanent on Google Play. The code keeps its own namespace, above.
+        applicationId = "com.nicksullivan.home_command"
         minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Home Command"
     }
 
     signingConfigs {
@@ -57,6 +60,12 @@ android {
     }
 
     buildTypes {
+        // A separate app, so a local build installs next to the Play one
+        // and keeps its own pairing.
+        debug {
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["appLabel"] = "Home Command (dev)"
+        }
         release {
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")

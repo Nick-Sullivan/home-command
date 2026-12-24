@@ -42,7 +42,7 @@ Nothing keeps running between sessions. From the repo root, in the Bash tool:
   `config/hub.toml`, key there too (`key`). Never open or
   close it (CLAUDE.md, "Garage door safety"); reading state is fine.
 - **Phone:** wireless debugging, screen 1080x2424. App package
-  `com.homecommand.app`. Hub address on the phone: the laptop's Wi-Fi
+  `com.nicksullivan.home_command.dev`. Hub address on the phone: the laptop's Wi-Fi
   address, port 8443, set by pairing (see "Pairing" below).
 - **Laptop:** on Wi-Fi. It also has Tailscale and WSL adapters, which a phone
   can't reach.
@@ -118,11 +118,11 @@ Same recipe as `../command_tower`'s verify skill:
   wait for `adb shell getprop sys.boot_completed` → 1. adb is at
   `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` (not on PATH); check
   `adb devices` before launching another emulator.
-- From `app/`: `flutter build apk --debug`, then
+- `mise -C app run build-dev`, then from `app/`
   `adb install -r build/app/outputs/flutter-apk/app-debug.apk` (`-r` keeps the
   saved hub address).
-- Package `com.homecommand.app`; start with
-  `adb shell am start -n com.homecommand.app/.MainActivity`.
+- Package `com.nicksullivan.home_command.dev`; start with
+  `adb shell am start -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity`.
 - Use the Bash tool with `export MSYS_NO_PATHCONV=1`. Screenshot with
   `adb exec-out screencap -p > shot.png` and Read it. Pixel 3a is 1080x2220.
 - Hub address on the emulator: `10.0.2.2:8443`. On a phone on the Wi-Fi:
@@ -146,7 +146,7 @@ Same recipe as `../command_tower`'s verify skill:
 - The emulator's virtual network doesn't pass mDNS through; add
   `addr=10.0.2.2%3A8443` to the pairing link (see Pairing).
 - Before tapping on the phone, check `adb shell dumpsys window | grep
-  mCurrentFocus` shows `com.homecommand.app`, and that it isn't asleep
+  mCurrentFocus` shows `com.nicksullivan.home_command.dev`, and that it isn't asleep
   (`dumpsys power | grep mWakefulness`). Never send taps to another app.
 
 ## Pairing
@@ -157,8 +157,8 @@ Same recipe as `../command_tower`'s verify skill:
 - **Emulator** (no camera): debug builds pair from the link the app is
   started with. Add the emulator's address for the laptop to the link, and
   quote it for adb's remote shell:
-  `adb -s emulator-5554 shell "am start -S -n com.homecommand.app/.MainActivity -d '<link>&addr=10.0.2.2%3A8443'"`.
-  `pm clear com.homecommand.app` first to start unpaired.
+  `adb -s emulator-5554 shell "am start -S -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity -d '<link>&addr=10.0.2.2%3A8443'"`.
+  `pm clear com.nicksullivan.home_command.dev` first to start unpaired.
 - `cargo hub phones` lists them, `cargo hub unpair <name>` revokes one: the
   app then shows "This phone isn't paired with the hub." on its next request
   (checked on the emulator 2026-12-12).

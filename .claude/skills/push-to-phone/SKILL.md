@@ -5,10 +5,19 @@ description: Build the app as a local debug APK and install it on the user's pho
 
 # Pushing the app to the phone
 
-A debug build from this laptop, installed over the one on the phone with
-`adb install -r`. `-r` keeps the app's data: its hub address, and the
-Keystore key and certificate from pairing. So the phone stays paired and
-doesn't need to scan the QR code again.
+A debug build from this laptop. Debug builds are a separate app,
+`com.nicksullivan.home_command.dev`, labelled "Home Command (dev)", so it
+installs next to the Play copy (`com.nicksullivan.home_command`) and has its
+own pairing. `adb install -r` keeps that pairing.
+
+**It pairs with the hub on this laptop (`mise run dev`), never the Pi's**
+(docs/deployment-rules.md). The first time, with that running, the user scans the
+code from `cargo hub pair <name>`. It works at home only: the relay belongs to
+the Pi's hub. With the real `config/hub.toml` it still moves the real door,
+which the user is fine with; Claude never presses it.
+
+The phone may still have the app under its old name, `com.homecommand.app`,
+paired with the Pi. Never uninstall it unasked.
 
 adb is at `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` (not on PATH).
 In Git Bash, `export MSYS_NO_PATHCONV=1` first. The phone's address and
@@ -34,35 +43,30 @@ If the emulator is also running, give every later command `-s <serial>`,
 using the phone's serial from `adb devices` (`<ip>:<port>`, or
 `adb-<id>._adb-tls-connect._tcp`).
 
-## 2. Build
+## 2. Build and install
 
-From `app/`, with `flutter analyze` and `flutter test` already green:
+With `mise run check` already green, from the repo root in Git Bash:
 
-```powershell
-flutter build apk --debug
+```bash
+ANDROID_SERIAL=<serial> mise -C app run push-to-phone
 ```
 
-The APK is `app/build/app/outputs/flutter-apk/app-debug.apk`.
-
-## 3. Install
-
-```powershell
-adb -s <serial> install -r build\app\outputs\flutter-apk\app-debug.apk
-```
+It builds `app/build/app/outputs/flutter-apk/app-debug.apk` and installs it with
+`adb install -r`.
 
 - `Success` is what you want. Check with
-  `adb -s <serial> shell dumpsys package com.homecommand.app | findstr lastUpdateTime`.
+  `adb -s <serial> shell dumpsys package com.nicksullivan.home_command.dev | findstr lastUpdateTime`.
 - `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means the app on the phone was signed
   with another machine's debug key. Only uninstalling fixes that, and it wipes
   the pairing. Stop and ask the user before uninstalling. Afterwards they
-  pair again (Hub → Scan pairing code, with `deploy/pi/pair.ps1 <name>` on
+  pair again (Hub → Scan pairing code, with `cargo hub pair <name>` on
   the laptop).
 - Never `pm clear` or uninstall to get past an error: both unpair the phone.
 
-## 4. Start it (optional)
+## 3. Start it (optional)
 
 ```powershell
-adb -s <serial> shell am start -n com.homecommand.app/.MainActivity
+adb -s <serial> shell am start -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity
 ```
 
 The user checks the new build themselves. Claude doesn't need to tap

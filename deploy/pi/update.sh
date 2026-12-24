@@ -10,16 +10,23 @@
 # /api/health, the previous release is switched back and the tag is listed in
 # $STATE/bad-tags, so it isn't tried again.
 #
+# A release may carry hub.toml, encrypted (config/hub.toml.age). If this Pi has
+# the key ($KEY), it's decrypted, checked with the new hub, and used; if the
+# hub then doesn't start, the old one comes back with the old release.
+# Without the key, the Pi keeps the hub.toml it has.
+#
 # The GitHub repo is hub.toml's [deploy] repo ("owner/name").
 #
 # Overrides, for testing: HOMECOMMAND_CONFIG (hub.toml), HOMECOMMAND_REPO,
-# HOMECOMMAND_ROOT, HOMECOMMAND_STATE, HOMECOMMAND_TAG (skip the lookup),
+# HOMECOMMAND_KEY, HOMECOMMAND_ROOT, HOMECOMMAND_STATE,
+# HOMECOMMAND_TAG (skip the lookup),
 # HOMECOMMAND_BASE_URL (where <tag>/homecommand-aarch64.tar.gz is), SYSTEMCTL,
 # HOMECOMMAND_PREFIX (put before /etc/systemd and /usr/local), HOMECOMMAND_HEALTH,
 # HOMECOMMAND_TRIES and HOMECOMMAND_TRY_EVERY (seconds). See test_update.sh.
 set -euo pipefail
 
 CONFIG="${HOMECOMMAND_CONFIG:-/etc/homecommand/hub.toml}"
+KEY="${HOMECOMMAND_KEY:-/etc/homecommand/age.key}"
 ROOT="${HOMECOMMAND_ROOT:-/opt/homecommand}"
 STATE="${HOMECOMMAND_STATE:-/var/lib/homecommand}"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
@@ -60,10 +67,20 @@ function progress {
 set -E
 trap 'progress "$STEP" failed "failed (see journalctl -u homecommand-update)"' ERR
 
+function repo_in {
+  # A hub.toml's [deploy] repo. Fails if it has none.
+  local repo
+  repo=$(python3 -c 'import sys, tomllib
+print(tomllib.load(open(sys.argv[1], "rb")).get("deploy", {}).get("repo", ""))' "$1" 2>/dev/null) || return 1
+  case "$repo" in
+    ?*/?*) echo "$repo" ;;
+    *) return 1 ;;
+  esac
+}
+
 REPO="${HOMECOMMAND_REPO:-}"
 if [ -z "$REPO" ]; then
-  REPO=$(python3 -c 'import sys, tomllib
-print(tomllib.load(open(sys.argv[1], "rb")).get("deploy", {}).get("repo", ""))' "$CONFIG") || REPO=""
+  REPO=$(repo_in "$CONFIG") || REPO=""
 fi
 case "$REPO" in
   ?*/?*) ;;
@@ -107,6 +124,12 @@ function install_packages {
     log "Installing ffmpeg"
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get install -y ffmpeg
+  fi
+  # For the hub.toml in releases.
+  if [ -f "$KEY" ] && ! command -v age >/dev/null; then
+    log "Installing age"
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y age
   fi
 }
 
@@ -153,6 +176,33 @@ function install_status {
     changed=0
   fi
   return "$changed"
+}
+
+function replace_config {
+  # Swaps in a hub.toml atomically, keeping its owner and permissions.
+  cp -p "$CONFIG" "$CONFIG.new"
+  cat "$1" >"$CONFIG.new"
+  mv "$CONFIG.new" "$CONFIG"
+}
+
+function check_release_config {
+  # Decrypts the release's hub.toml to $TMP/hub.toml, if it has one and this
+  # Pi has the key. Returns 1, with the reason in $PROBLEM, if it can't be used.
+  local dir="$1"
+  if [ ! -f "$dir/config/hub.toml.age" ] || [ ! -f "$KEY" ]; then
+    return 0
+  fi
+  if ! age --decrypt -i "$KEY" "$dir/config/hub.toml.age" >"$TMP/decrypted" 2>/dev/null; then
+    PROBLEM="can't open its hub.toml with this Pi's key"
+  elif ! repo_in "$TMP/decrypted" >/dev/null; then
+    PROBLEM="its hub.toml has no [deploy] repo"
+  elif ! HUB_CONFIG="$TMP/decrypted" "$dir/hub" go2rtc-config --output "$TMP/streams.json" >/dev/null 2>&1; then
+    PROBLEM="its hub can't use its hub.toml"
+  else
+    mv "$TMP/decrypted" "$TMP/hub.toml"
+    return 0
+  fi
+  return 1
 }
 
 function switch_to {
@@ -236,6 +286,15 @@ if [ "$(cat "$DIR/VERSION")" != "$TAG" ]; then
   exit 1
 fi
 
+# Before anything live is touched.
+PROBLEM=
+if ! check_release_config "$DIR"; then
+  log "$TAG: $PROBLEM; not trying it again"
+  echo "$TAG" >>"$STATE/bad-tags"
+  progress download failed "$TAG: $PROBLEM"
+  exit 1
+fi
+
 install_go2rtc "$(cat "$DIR/deploy/pi/GO2RTC_VERSION")"
 if install_units "$DIR"; then
   "$SYSTEMCTL" daemon-reload
@@ -245,6 +304,13 @@ progress download ok "$TAG"
 
 STEP=start
 progress start working "$TAG"
+NEW_CONFIG=
+if [ -f "$TMP/hub.toml" ] && ! cmp -s "$TMP/hub.toml" "$CONFIG"; then
+  log "Using the hub.toml in $TAG"
+  cp -p "$CONFIG" "$CONFIG.previous"
+  replace_config "$TMP/hub.toml"
+  NEW_CONFIG=1
+fi
 switch_to "$TAG"
 restart_services
 
@@ -260,6 +326,9 @@ fi
 
 log "$TAG did not answer $HEALTH; not trying it again"
 echo "$TAG" >>"$STATE/bad-tags"
+if [ -n "$NEW_CONFIG" ]; then
+  replace_config "$CONFIG.previous"
+fi
 if [ -n "$CURRENT" ] && [ -d "$ROOT/releases/$CURRENT" ]; then
   log "Going back to $CURRENT"
   progress start failed "$TAG didn't start; went back to $CURRENT"

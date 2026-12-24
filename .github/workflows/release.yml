@@ -114,6 +114,8 @@ jobs:
           mkdir -p "$pkg/config" "$pkg/deploy/pi/status"
           cp target/release/hub "$pkg/"
           cp config/go2rtc.yaml config/go2rtc.pi.yaml "$pkg/config/"
+          # Encrypted: only the Pi has the key.
+          if [ -f config/hub.toml.age ]; then cp config/hub.toml.age "$pkg/config/"; fi
           cp deploy/pi/update.sh deploy/pi/GO2RTC_VERSION \
             deploy/pi/*.service deploy/pi/*.timer "$pkg/deploy/pi/"
           cp deploy/pi/status/server.py "$pkg/deploy/pi/status/"

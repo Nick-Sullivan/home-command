@@ -4,3 +4,5 @@ hub/tests/fixtures/** -text
 *.sh text eol=lf
 *.service text eol=lf
 *.timer text eol=lf
+# Encrypted: never convert.
+*.age -text

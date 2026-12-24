@@ -14,7 +14,7 @@ commit="${1:-HEAD}"
 PATHS=(
   hub/Cargo.toml hub/src
   Cargo.toml Cargo.lock rust-toolchain.toml .cargo
-  config/go2rtc.yaml config/go2rtc.pi.yaml
+  config/go2rtc.yaml config/go2rtc.pi.yaml config/hub.toml.age
   deploy/pi/update.sh deploy/pi/GO2RTC_VERSION
   deploy/pi/*.service deploy/pi/*.timer deploy/pi/status/server.py
 )

@@ -43,7 +43,7 @@ The pieces:
 - **Releases**: pushing to main makes GitHub check, build and release the hub.
   The Pi installs it by itself and goes back if it doesn't start.
 - **`config/hub.toml`** describes the home: its devices, their addresses and
-  passwords. It's the one file that isn't in git.
+  passwords. Git has only an encrypted copy, `config/hub.toml.age`.
 
 ## Deployment
 
@@ -71,14 +71,15 @@ More: [deploy/README.md](deploy/README.md#pair-a-phone).
 ### Change a device or a setting
 
 Edit `config/hub.toml` (every option is explained in
-`config/hub.example.toml`), then send it to the Pi:
+`config/hub.example.toml`), then encrypt it:
 
 ```powershell
-.\deploy\pi\push-config.ps1
+mise run config-encrypt
 ```
 
-The Pi checks the file and keeps the old one if the hub won't start with
-it. What each device needs, and commands for checking one on its own:
+Commit `config/hub.toml.age` and push to main. The Pi gets it with the next
+release, and goes back to the old one if the hub won't start with it. Setting
+up the key: [deploy/README.md](deploy/README.md#change-hubtoml). What each device needs, and commands for checking one on its own:
 [docs/devices.md](docs/devices.md).
 
 ### Deploy a new hub version
@@ -93,8 +94,9 @@ straight away: `.\deploy\pi\update-now.ps1`.
 - To roll back, revert the commit on main: that makes a new release.
 - Changes to only the docs, the app or tests don't touch the Pi
   (`deploy/changed-since-release.sh` decides).
-- A release never carries hub.toml. If your change adds a new setting,
-  release first, then push the config.
+- hub.toml goes with the code, so a new setting and the code that reads it
+  can be one push. After a revert, `mise run config-decrypt` puts the old
+  hub.toml back on the laptop too.
 
 ### Set up a new hub
 

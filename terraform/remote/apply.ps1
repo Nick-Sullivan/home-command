@@ -9,8 +9,9 @@
 # It asks the hub for its certificates (`hub remote certs`; the keys stay on
 # the hub), writes them to hub.auto.tfvars.json, runs Terraform (which asks
 # before changing anything), and puts the relay's endpoint in
-# config\hub.toml under [remote]. For the Pi it then sends hub.toml with
-# push-config.ps1. Running it again changes nothing unless something did.
+# config\hub.toml under [remote]. For the Pi it then encrypts hub.toml for you
+# to commit and push, or without a key sends it with push-config.ps1.
+# Running it again changes nothing unless something did.
 param(
     # Show Terraform's plan and stop.
     [switch] $Plan,
@@ -103,8 +104,14 @@ Write-Host "config\hub.toml: [remote] endpoint = $endpoint"
 if ($Local) {
     Write-Host "Restart 'cargo hub run' to connect it, then check with: cargo hub remote probe"
 } else {
-    & (Join-Path $repo 'deploy\pi\push-config.ps1') -Pi $Pi
-    if ($LASTEXITCODE -ne 0) { exit 1 }
+    if (Test-Path (Join-Path $HOME '.config\homecommand\age.key')) {
+        & mise -C $repo run config-encrypt
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Write-Host 'If config\hub.toml.age changed, commit and push it, and wait for the Pi to update.'
+    } else {
+        & (Join-Path $repo 'deploy\pi\push-config.ps1') -Pi $Pi
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    }
     Write-Host "Check the relay end to end (it asks the hub's /api/health through IoT Core):"
     Write-Host "  ssh admin@$Pi 'sudo -u homecommand env HUB_CONFIG=/etc/homecommand/hub.toml HUB_STATE=/var/lib/homecommand /opt/homecommand/current/hub remote probe'"
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs as root early on the Pi's first boot (cloud-init bootcmd, written by
 # prepare-sd.ps1), before the network is up, and needs no network. It:
-#   1. moves hub.toml off the boot partition;
+#   1. moves hub.toml, and the key to newer ones, off the boot partition;
 #   2. starts the status page (http://hub.local/), so setup can be watched;
 #   3. installs and starts the updater, whose timer keeps trying every
 #      minute until the first release is installed.
@@ -33,6 +33,9 @@ usermod -aG video homecommand
 # hub.toml (it holds the device passwords) moves off it.
 install -d -m 750 -o root -g homecommand /etc/homecommand
 install -m 640 -o root -g homecommand "$SRC/hub.toml" /etc/homecommand/hub.toml
+if [ -f "$SRC/age.key" ]; then
+  install -m 600 -o root -g root "$SRC/age.key" /etc/homecommand/age.key
+fi
 
 # The status page first: it's what shows the rest of setup.
 install -d /usr/local/lib/homecommand

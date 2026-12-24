@@ -1,6 +1,7 @@
 # Copy to config/hub.toml (gitignored) and fill in. This one file describes a
 # home: its devices, their logins and passwords. deploy/pi/prepare-sd.ps1 puts
-# it on the Pi's SD card. Instead of `password`/`key`, a password can come
+# it on the Pi's SD card, and `mise run config-encrypt` makes the copy for git
+# (see deploy/README.md). Instead of `password`/`key`, a password can come
 # from an environment variable named by `password_env`/`key_env`.
 
 # One entry per Dahua device (IP address): an NVR, or a standalone camera.

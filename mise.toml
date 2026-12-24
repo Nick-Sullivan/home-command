@@ -5,10 +5,11 @@
 
 [tools]
 uv = "0.9.18"
+age = "1.3.2"
 
 [tasks.check]
 description = "Everything that must pass before a push: the hub and the app"
-run = ["mise run check-hub", "mise -C app run check"]
+run = ["mise run config-check", "mise run check-hub", "mise -C app run check"]
 
 [tasks.check-hub]
 description = "Check the hub and the Pi's status page"
@@ -18,8 +19,23 @@ run = [
   # discovery.rs needs a real LAN adapter with multicast; CI has none.
   "cargo test{% if env.CI is defined %} -- --skip a_browser_finds_the_hub_then_sees_it_go{% endif %}",
   "uv run --no-project --directory deploy/pi/status python -m unittest",
+  "uv run --no-project --directory deploy python -m unittest",
   "mise run test-updater",
 ]
+
+# config/hub.toml is in git as config/hub.toml.age: see deploy/config_file.py.
+[tasks.config-encrypt]
+description = "Encrypt config/hub.toml for git, after editing it"
+run = "uv run --no-project python deploy/config_file.py encrypt"
+
+[tasks.config-decrypt]
+description = "Get config/hub.toml back from git, on a new computer"
+raw = true
+run = "uv run --no-project python deploy/config_file.py decrypt"
+
+[tasks.config-check]
+description = "Check config/hub.toml was encrypted since it was edited"
+run = "uv run --no-project python deploy/config_file.py check"
 
 [tasks.test-updater]
 description = "Test the Pi's updater (in WSL on Windows)"

@@ -49,15 +49,38 @@ phone pairs again.
 
 ## Change hub.toml
 
-After editing `config/hub.toml`, send it to the Pi:
+`config/hub.toml` holds passwords, so git has only an encrypted copy,
+`config/hub.toml.age`. After editing `config/hub.toml`:
+
+```powershell
+mise run config-encrypt
+```
+
+Commit `config/hub.toml.age` and push to main. The Pi gets it with the
+release, checks that the new hub can read it, and puts the old one back if the
+hub doesn't start.
+
+### The key
+
+One key opens the file. The first `config-encrypt` makes it, in
+`%USERPROFILE%\.config\homecommand\age.key`. **Save a copy in your password
+manager:** without it, a new laptop can't read the file.
+
+- **A Pi that's already running** needs the key once: `.\deploy\pi\push-key.ps1`.
+  `prepare-sd.ps1` puts it on new cards.
+- **A new laptop:** put the key back in that folder, then
+  `mise run config-decrypt`.
+- **If the key leaks,** change every password in hub.toml. Git keeps the old
+  versions, so a new key alone isn't enough.
+
+### Without a key
+
+If your releases don't carry your hub.toml (say they come from someone else's
+repo), send it to the Pi directly. The Pi makes the same checks:
 
 ```powershell
 .\deploy\pi\push-config.ps1
 ```
-
-The Pi checks the hub can read it, restarts the hub with it, and puts the
-old one back if the hub doesn't start. A setting the Pi's hub doesn't know
-yet (from a newer version) is refused: release that version first.
 
 To change the Wi-Fi, set the card up again from step 1.
 

@@ -205,6 +205,10 @@ foreach ($f in 'firstboot.sh', 'update.sh', 'homecommand-update.service',
 }
 Copy-Item (Join-Path $PSScriptRoot 'status\server.py') "$dest\status.py"
 Copy-Item $hubToml $dest
+# The key to the hub.toml in releases, if this home keeps it in git
+# (deploy\config_file.py).
+$ageKey = Join-Path $HOME '.config\homecommand\age.key'
+if (Test-Path $ageKey) { Copy-Item $ageKey $dest }
 
 # The new card gives the Pi new SSH keys; forget the old ones, or ssh (and
 # push-config.ps1) refuses to connect, warning that the key changed.

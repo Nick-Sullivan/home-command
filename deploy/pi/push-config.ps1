@@ -1,5 +1,7 @@
 # Sends config\hub.toml to the Pi and restarts the hub with it. Run from the
-# repo root after changing hub.toml:
+# repo root after changing hub.toml. Only for a Pi without the key to
+# config\hub.toml.age; with it, hub.toml comes with each release (see
+# deploy\README.md):
 #   .\deploy\pi\push-config.ps1
 # Uses the SSH key prepare-sd.ps1 put on the card. On the Pi,
 # apply-config.sh checks the hub can read the file first, and puts the old

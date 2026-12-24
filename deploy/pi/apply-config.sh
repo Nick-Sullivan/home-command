@@ -12,6 +12,12 @@ HEALTH=http://localhost:8080/api/health
 work=$(mktemp -d)
 trap 'rm -rf -- "$work" "$NEW"' EXIT
 
+if sudo test -f /etc/homecommand/age.key; then
+  echo "This Pi gets hub.toml from its releases, so the next one would undo this." >&2
+  echo "Run 'mise run config-encrypt', then commit and push." >&2
+  exit 1
+fi
+
 if sudo cmp -s "$NEW" "$CONFIG"; then
   echo "hub.toml is already up to date on the Pi"
   exit 0

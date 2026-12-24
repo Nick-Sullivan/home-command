@@ -250,6 +250,7 @@ async fn a_press_cut_off_on_the_relay_and_sent_again_at_home_is_one_command() {
             name: "garage_door".into(),
             channel: 0,
             camera: None,
+            more_cameras: Vec::new(),
             client,
             status: Arc::new(tokio::sync::watch::Sender::new(Default::default())),
             vision: None,

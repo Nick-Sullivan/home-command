@@ -209,6 +209,7 @@ async fn hub_with_door_and_camera(
         name: "garage_door".into(),
         channel: 0,
         camera: Some("garage".into()),
+        more_cameras: vec!["front".into()],
         client,
         status,
         vision,
@@ -278,6 +279,7 @@ async fn garage_door_state_comes_from_the_watcher() {
             open_percent: None,
             online: true,
             camera: Some("garage".into()),
+            more_cameras: vec!["front".into()],
             last_move: None,
         }
     );

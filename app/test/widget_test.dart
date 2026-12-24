@@ -580,6 +580,8 @@ void main() {
   group('garage door', () {
     const saved = {'hubAddress': '192.168.1.10:8080', 'hubPin': _pin};
     Finder part(String name) => find.byKey(ValueKey(('garage-door', name)));
+    Finder video(String camera) =>
+        find.byKey(ValueKey(('garage-door', 'camera', camera)));
     String stateText(WidgetTester tester) =>
         tester.widget<Text>(part('state')).data!;
     String buttonText(WidgetTester tester) => tester
@@ -649,7 +651,6 @@ void main() {
       expect(buttonText(tester), 'Open');
       expect(buttonEnabled(tester), isTrue);
       // No camera linked: no video.
-      expect(part('camera'), findsNothing);
       expect(_players, isEmpty);
       await leave(tester);
     });
@@ -671,13 +672,13 @@ void main() {
       final player = _players.single;
       expect(player.camera, 'garage');
       expect(player.starts, 1);
-      expect(part('camera'), findsOneWidget);
+      expect(video('garage'), findsOneWidget);
       player.set(StreamState.playing);
       await tester.pump();
       expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
       // Video on top, then the state and the button.
       expect(
-        tester.getRect(part('camera')).bottom,
+        tester.getRect(video('garage')).bottom,
         lessThanOrEqualTo(tester.getRect(part('state')).top),
       );
       expect(stateText(tester), 'Closed');
@@ -685,6 +686,47 @@ void main() {
 
       await leave(tester);
       expect(player.disposed, isTrue);
+    });
+
+    testWidgets('more cameras play above the door\'s, with the button still '
+        'on screen', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2220);
+      tester.view.devicePixelRatio = 2.75;
+      addTearDown(tester.view.reset);
+      await _pumpApp(tester, saved: saved);
+      final hub = _hub('192.168.1.10:8080');
+      hub.door = const GarageDoor(
+        name: 'garage_door',
+        position: DoorPosition.closed,
+        online: true,
+        camera: 'garage',
+        moreCameras: ['front'],
+        sensor: DoorPosition.closed,
+        seenByCamera: DoorPosition.closed,
+      );
+      await tester.tap(_homeTile('garage-door'));
+      await _openTransition(tester);
+      expect(_players.map((p) => p.camera), ['front', 'garage']);
+      expect(_players.map((p) => p.starts), [1, 1]);
+
+      // With the line below the button too.
+      hub.down = true;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      final garage = tester.getRect(video('garage'));
+      final front = tester.getRect(video('front'));
+      expect(garage.size, front.size);
+      expect(garage.width / garage.height, closeTo(352 / 288, 0.01));
+      expect(front.bottom, lessThan(garage.top));
+      expect(garage.bottom, lessThan(tester.getRect(part('state')).top));
+      expect(
+        tester.getRect(part('reconnecting')).bottom,
+        lessThan(2220 / 2.75),
+      );
+
+      final players = [..._players];
+      await leave(tester);
+      expect(players.map((p) => p.disposed), [true, true]);
     });
 
     testWidgets('closing asks first, then shows Closing… until it\'s done', (

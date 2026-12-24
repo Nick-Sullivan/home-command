@@ -31,6 +31,7 @@ name = "garage_door"       # not "garage": that's a camera
 host = "192.168.1.30"     # give it a DHCP reservation
 key = ""
 camera = "garage"        # shown on the door's screen in the app
+# more_cameras = ["front"] # and these above it
 # port = 80
 # channel = 0
 

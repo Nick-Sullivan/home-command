@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../hub/hub.dart';
@@ -5,7 +7,7 @@ import '../video/stream_player.dart';
 import '../video/stream_view.dart';
 import 'garage_door_controller.dart';
 
-/// The garage door: its camera (if the hub links one), where it is, and one
+/// The garage door: its cameras (if the hub links any), where it is, and one
 /// button to move it the other way.
 class GarageDoorScreen extends StatefulWidget {
   const GarageDoorScreen({
@@ -24,8 +26,9 @@ class GarageDoorScreen extends StatefulWidget {
 class _GarageDoorScreenState extends State<GarageDoorScreen> {
   late final _controller = GarageDoorController(widget.hub);
 
-  /// The door's camera, started once the hub says which it is.
-  StreamPlayer? _player;
+  /// The door's cameras by name, top to bottom, started once the hub says
+  /// which they are.
+  final _players = <String, StreamPlayer>{};
 
   @override
   void initState() {
@@ -37,15 +40,19 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
   }
 
   void _startVideo() {
-    final camera = _controller.door?.camera;
-    if (camera == null || _player != null) return;
-    _player = widget.playerFor(widget.hub, camera)..start();
+    final door = _controller.door;
+    if (door == null || _players.isNotEmpty) return;
+    for (final camera in {...door.moreCameras, ?door.camera}) {
+      _players[camera] = widget.playerFor(widget.hub, camera)..start();
+    }
   }
 
   @override
   void dispose() {
     _controller.dispose();
-    _player?.dispose();
+    for (final player in _players.values) {
+      player.dispose();
+    }
     super.dispose();
   }
 
@@ -95,21 +102,40 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
               ),
       );
     }
-    final player = _player;
-    if (player == null) return Center(child: _controls(context, door));
-    return Column(
-      children: [
-        AspectRatio(
-          key: const ValueKey(('garage-door', 'camera')),
-          aspectRatio: substreamAspectRatio,
-          child: StreamView(player: player),
-        ),
-        Expanded(
-          child: Center(child: _controls(context, door, showIcon: false)),
-        ),
-      ],
+    if (_players.isEmpty) return Center(child: _controls(context, door));
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Full width, or as big as leaves the button on screen.
+        final height = min(
+          constraints.maxWidth / substreamAspectRatio,
+          max(0.0, constraints.maxHeight - _controlsHeight) / _players.length -
+              _videoGap,
+        );
+        return Column(
+          children: [
+            for (final MapEntry(key: camera, value: player) in _players.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: _videoGap),
+                child: SizedBox(
+                  key: ValueKey(('garage-door', 'camera', camera)),
+                  height: max(0, height),
+                  width: max(0, height) * substreamAspectRatio,
+                  child: StreamView(player: player),
+                ),
+              ),
+            Expanded(
+              child: Center(child: _controls(context, door, showIcon: false)),
+            ),
+          ],
+        );
+      },
     );
   }
+
+  static const _videoGap = 4.0;
+
+  /// Room for the state, the readings, the button and a line below it.
+  static const _controlsHeight = 248.0;
 
   /// One reading, for the line that compares the camera with the sensor.
   static String _reading(DoorPosition? position, {required String missing}) =>

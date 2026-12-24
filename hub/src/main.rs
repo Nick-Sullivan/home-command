@@ -889,6 +889,7 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
             name: door.name.clone(),
             channel: door.channel,
             camera: door.camera.clone(),
+            more_cameras: door.more_cameras.clone(),
             client,
             status,
             vision,

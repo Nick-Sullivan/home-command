@@ -15,7 +15,7 @@
 //! - `POST /api/cameras/{name}/webrtc` with `{"type":"offer","sdp":...}`
 //!   → go2rtc's `{"type":"answer","sdp":...}`. go2rtc puts its ICE
 //!   candidates in the answer, so one round trip is the whole handshake.
-//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"opening"|"closing"|"unknown", "source": "camera"|"sensor", "sensor": "open"|"closed"|"unknown", "camera_state": "closing"|...|"unknown"|null, "open_percent": 45|null, "online": true, "camera": "garage"}`
+//! - `GET  /api/garage-door`          → `{"name": "garage_door", "state": "open"|"closed"|"opening"|"closing"|"unknown", "source": "camera"|"sensor", "sensor": "open"|"closed"|"unknown", "camera_state": "closing"|...|"unknown"|null, "open_percent": 45|null, "online": true, "camera": "garage", "more_cameras": ["front"]}`
 //!   (`state` is the camera's view while it has one, otherwise the
 //!   opener's sensor, which only knows open or closed; `source` says which.
 //!   `sensor` and `camera_state` are each one's own reading: `camera_state`
@@ -23,7 +23,8 @@
 //!   camera watches the door. `open_percent` is roughly how far open the
 //!   door is (0 closed, 100 fully open, rough in between), only while
 //!   `state` comes from the camera. `online` is whether the opener answers.
-//!   `camera` is the camera that shows the door, or null)
+//!   `camera` is the camera that shows the door, or null; `more_cameras`
+//!   are others to show with it)
 //!   Also `move`, the latest one the app asked for: `{"id": "..."|null,
 //!   "to": "open"|"closed", "state": "sending"|"moving"|"done"|"failed",
 //!   "error": "..."|null}`, or null if there hasn't been one. (Its being
@@ -156,6 +157,8 @@ pub struct GarageDoor {
     pub channel: u32,
     /// The camera that shows the door, for the app.
     pub camera: Option<String>,
+    /// Other cameras the app shows with it.
+    pub more_cameras: Vec<String>,
     pub client: Arc<MerossClient>,
     /// Shared with the door's watcher, which keeps it current.
     pub status: Arc<watch::Sender<DoorStatus>>,
@@ -362,6 +365,8 @@ pub struct GarageDoorView {
     pub online: bool,
     /// The camera that shows the door, if one is set.
     pub camera: Option<String>,
+    /// Other cameras to show with it.
+    pub more_cameras: Vec<String>,
     /// The latest move the app asked for.
     #[serde(rename = "move")]
     pub last_move: Option<MoveView>,
@@ -389,6 +394,7 @@ fn view(door: &GarageDoor, status: DoorStatus) -> GarageDoorView {
         open_percent,
         online: status.online,
         camera: door.camera.clone(),
+        more_cameras: door.more_cameras.clone(),
         last_move: door.moves.latest(),
     }
 }

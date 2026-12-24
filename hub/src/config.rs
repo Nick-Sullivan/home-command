@@ -221,6 +221,9 @@ pub struct MerossDoor {
     /// The camera that shows this door (a camera name from `[[dahua]]`).
     /// The app shows it on the door's screen.
     pub camera: Option<String>,
+    /// Other cameras the app shows above it, e.g. the driveway's.
+    #[serde(default)]
+    pub more_cameras: Vec<String>,
 }
 
 impl MerossDoor {
@@ -407,12 +410,18 @@ impl Config {
         let linked = config
             .meross
             .iter()
-            .map(|d| (&d.name, &d.camera))
-            .chain(config.kasa.iter().map(|p| (&p.name, &p.camera)));
+            .flat_map(|d| {
+                let shown = d.camera.iter().chain(&d.more_cameras);
+                shown.map(move |c| (&d.name, c))
+            })
+            .chain(
+                config
+                    .kasa
+                    .iter()
+                    .flat_map(|p| p.camera.iter().map(move |c| (&p.name, c))),
+            );
         for (name, camera) in linked {
-            if let Some(camera) = camera
-                && !cameras.contains(camera)
-            {
+            if !cameras.contains(camera) {
                 bail!("{name}: no camera named {camera:?}; cameras: {cameras:?}");
             }
         }
@@ -669,6 +678,20 @@ mod tests {
         let config = door("garage").unwrap();
         assert_eq!(config.meross[0].camera.as_deref(), Some("garage"));
         let err = format!("{:#}", door("porch").unwrap_err());
+        assert!(err.contains("no camera named \"porch\""), "{err}");
+    }
+
+    #[test]
+    fn a_door_can_show_more_cameras() {
+        let door = |more: &str| {
+            Config::parse(&format!(
+                "{NVR}\n[[meross]]\nname = 'garage_door'\nhost = 'h'\ncamera = 'garage'\n{more}"
+            ))
+        };
+        assert!(door("").unwrap().meross[0].more_cameras.is_empty());
+        let config = door("more_cameras = ['driveway']").unwrap();
+        assert_eq!(config.meross[0].more_cameras, ["driveway"]);
+        let err = format!("{:#}", door("more_cameras = ['porch']").unwrap_err());
         assert!(err.contains("no camera named \"porch\""), "{err}");
     }
 

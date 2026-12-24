@@ -3,6 +3,8 @@ library;
 
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 /// How a hub name is shown: `water_feature` → `Water feature`.
 String titleFromName(String name) {
   final words = name.replaceAll('_', ' ').trim();
@@ -133,6 +135,7 @@ class GarageDoor {
     required this.position,
     required this.online,
     this.camera,
+    this.moreCameras = const [],
     this.sensor,
     this.seenByCamera,
     this.openPercent,
@@ -150,6 +153,9 @@ class GarageDoor {
 
   /// The camera that shows the door, if the hub links one.
   final String? camera;
+
+  /// Other cameras to show above it.
+  final List<String> moreCameras;
 
   /// The opener's sensor on its own, if the hub says.
   final DoorPosition? sensor;
@@ -191,6 +197,10 @@ class GarageDoor {
           final String camera => camera,
           _ => null,
         },
+        moreCameras: switch (json['more_cameras']) {
+          final List<dynamic> names => names.whereType<String>().toList(),
+          _ => const [],
+        },
         sensor: switch (json['sensor']) {
           final String sensor => _position(sensor),
           _ => null,
@@ -217,6 +227,7 @@ class GarageDoor {
       other.position == position &&
       other.online == online &&
       other.camera == camera &&
+      listEquals(other.moreCameras, moreCameras) &&
       other.sensor == sensor &&
       other.seenByCamera == seenByCamera &&
       other.openPercent == openPercent &&
@@ -229,6 +240,7 @@ class GarageDoor {
     position,
     online,
     camera,
+    Object.hashAll(moreCameras),
     sensor,
     seenByCamera,
     openPercent,

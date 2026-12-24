@@ -63,11 +63,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      # Flutter and Java, at the versions in app/mise.toml.
+      # Flutter and Java, at the versions in app/mise.toml. mise would download
+      # Flutter's 1.4 GB package for every platform, so give it a plain checkout
+      # instead: Flutter then fetches only the parts it uses, and they're cached.
       - uses: jdx/mise-action@v4
         with:
           version: 2026.3.17
           working_directory: app
+          install: false
+          cache: false
+          env: false
+      - id: flutter
+        run: echo "version=$(sed -nE 's/^flutter = "(.*)"/\1/p' app/mise.toml)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: ~/flutter
+          key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}
+      - name: Install Flutter and Java
+        env:
+          VERSION: ${{ steps.flutter.outputs.version }}
+        run: |
+          if [ ! -x ~/flutter/bin/flutter ]; then
+            git clone -q --depth 1 --branch "$VERSION" https://github.com/flutter/flutter.git ~/flutter
+          fi
+          mise -C app link "flutter@$VERSION" ~/flutter
+          mise -C app install
       # The Kotlin tests build the hub's relay code.
       - uses: Swatinem/rust-cache@v2
       - uses: actions/cache@v5

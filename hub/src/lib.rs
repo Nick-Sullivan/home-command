@@ -8,6 +8,7 @@ pub mod events;
 pub mod go2rtc;
 pub mod kasa;
 pub mod meross;
+pub mod moves;
 pub mod pairing;
 pub mod relay;
 pub mod status;

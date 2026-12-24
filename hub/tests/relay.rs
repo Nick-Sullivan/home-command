@@ -10,6 +10,8 @@
 
 #[path = "support/fake_iot.rs"]
 mod fake_iot;
+#[path = "support/fake_meross.rs"]
+mod fake_meross;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,6 +38,8 @@ struct Hub {
     ca_der: Vec<u8>,
     pairing: Arc<Pairing>,
     iot: FakeIot,
+    /// Its address at home.
+    lan: std::net::SocketAddr,
 }
 
 impl Drop for Hub {
@@ -47,6 +51,11 @@ impl Drop for Hub {
 /// The phone API on localhost, reachable only through the relay, with the
 /// relay logged in to a fresh fake IoT Core.
 async fn hub(tag: &str, options: Options) -> Hub {
+    hub_with(tag, options, |state| state).await
+}
+
+/// The same, with more set up in its API.
+async fn hub_with(tag: &str, options: Options, set_up: impl FnOnce(ApiState) -> ApiState) -> Hub {
     let dir = std::env::temp_dir().join(format!("hub-relay-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let ca = HubCa::load_or_create(&dir).unwrap();
@@ -67,6 +76,7 @@ async fn hub(tag: &str, options: Options) -> Hub {
         id: id.clone(),
         relay: Some("iot.example".into()),
     });
+    let state = set_up(state);
     let api_pairing = pairing.clone();
     tokio::spawn(async move { serve_tls(listener, state, api_pairing).await.unwrap() });
 
@@ -96,6 +106,7 @@ async fn hub(tag: &str, options: Options) -> Hub {
         ca_der,
         pairing,
         iot,
+        lan: target,
     }
 }
 
@@ -220,6 +231,92 @@ async fn a_paired_phone_reaches_the_api_and_an_unpaired_one_is_refused() {
             .0,
         403
     );
+}
+
+/// The phone leaves mobile data as the button is pressed: the press went
+/// through the relay, no answer came, and the same press is sent again at
+/// home.
+#[tokio::test]
+async fn a_press_cut_off_on_the_relay_and_sent_again_at_home_is_one_command() {
+    use std::sync::atomic::Ordering;
+    let fake = fake_meross::start(false, fake_meross::Behaviour::Moves).await;
+    let client = Arc::new(hub::meross::MerossClient::new(
+        &fake.url,
+        fake_meross::TEST_KEY,
+        Duration::from_secs(2),
+    ));
+    let hub = hub_with("press", Options::default(), |state| {
+        state.with_garage_door(hub::api::GarageDoor {
+            name: "garage_door".into(),
+            channel: 0,
+            camera: None,
+            client,
+            status: Arc::new(tokio::sync::watch::Sender::new(Default::default())),
+            vision: None,
+            operate: hub::meross::door::OperateOptions {
+                poll_every: Duration::from_millis(30),
+                margin: Duration::from_secs(2),
+                default_travel: Duration::from_secs(5),
+            },
+            moves: Default::default(),
+        })
+    })
+    .await;
+    let identity = pair(&hub, "pixel").await;
+    let relay = phone(&hub, &identity).await;
+
+    let sent_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        .to_string();
+    let headers = [
+        (hub::api::SENT_AT, sent_at.as_str()),
+        (hub::api::COMMAND_ID, "press0001"),
+    ];
+    let body = r#"{"action":"open"}"#;
+    {
+        let through_relay = request(
+            relay.open(),
+            &hub.ca_der,
+            Some(dup(&identity)),
+            "POST",
+            "/api/garage-door",
+            &headers,
+            body,
+        );
+        let sent = async {
+            while fake.sets.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        // Cut off as soon as the opener has the command.
+        tokio::select! {
+            biased;
+            _ = sent => {}
+            _ = through_relay => {}
+        }
+    }
+    drop(relay);
+
+    let home = tokio::net::TcpStream::connect(hub.lan).await.unwrap();
+    let (status, reply) = request(
+        home,
+        &hub.ca_der,
+        Some(identity),
+        "POST",
+        "/api/garage-door",
+        &headers,
+        body,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, 200, "{reply}");
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(reply["move"]["id"], "press0001");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(fake.open.load(Ordering::SeqCst));
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

@@ -1,6 +1,8 @@
 /// The home hub, as the app sees it: the only thing the app talks to.
 library;
 
+import 'dart:math';
+
 /// How a hub name is shown: `water_feature` → `Water feature`.
 String titleFromName(String name) {
   final words = name.replaceAll('_', ' ').trim();
@@ -52,6 +54,78 @@ enum DoorPosition {
   bool get moving => this == opening || this == closing;
 }
 
+/// One press of the garage door's button. Every copy of it that's sent
+/// carries the same [id] and time, so the hub runs it once.
+class Press {
+  Press({required this.id, required this.at});
+
+  Press.now() : this(id: _randomId(), at: DateTime.now());
+
+  final String id;
+  final DateTime at;
+
+  /// The hub refuses a press older than this (`COMMAND_MAX_AGE` in
+  /// `hub/src/api.rs`): from then on it can't move the door any more.
+  static const lasts = Duration(seconds: 15);
+
+  static String _randomId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+}
+
+enum MoveStep { sending, moving, done, failed }
+
+/// A move of the garage door, as the hub reports it.
+class DoorMove {
+  const DoorMove({required this.id, required this.step, this.error});
+
+  /// The [Press] it's for; `null` from an older app.
+  final String? id;
+  final MoveStep step;
+
+  /// Why it failed.
+  final String? error;
+
+  static DoorMove? fromJson(Object? json) {
+    if (json case {'state': String state}) {
+      return DoorMove(
+        id: switch (json['id']) {
+          final String id => id,
+          _ => null,
+        },
+        step: switch (state) {
+          'sending' => MoveStep.sending,
+          'moving' => MoveStep.moving,
+          'failed' => MoveStep.failed,
+          _ => MoveStep.done,
+        },
+        error: switch (json['error']) {
+          final String error => error,
+          _ => null,
+        },
+      );
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DoorMove &&
+      other.id == id &&
+      other.step == step &&
+      other.error == error;
+
+  @override
+  int get hashCode => Object.hash(id, step, error);
+
+  @override
+  String toString() => 'DoorMove($id, $step, error: $error)';
+}
+
 /// The garage door, as the hub last saw it.
 class GarageDoor {
   const GarageDoor({
@@ -62,6 +136,8 @@ class GarageDoor {
     this.sensor,
     this.seenByCamera,
     this.openPercent,
+    this.knowsPresses = false,
+    this.move,
   });
 
   final String name;
@@ -85,6 +161,13 @@ class GarageDoor {
   /// Roughly how far open the door is, 0–100, while [position] comes from
   /// the camera; `null` otherwise.
   final int? openPercent;
+
+  /// Whether the hub runs each [Press] once, so it's safe to send again.
+  /// An older hub would take each copy as another command.
+  final bool knowsPresses;
+
+  /// The latest move an app asked for, if any.
+  final DoorMove? move;
 
   static DoorPosition _position(String state) => switch (state) {
     'open' => DoorPosition.open,
@@ -120,6 +203,8 @@ class GarageDoor {
           final int percent => percent,
           _ => null,
         },
+        knowsPresses: json.containsKey('move'),
+        move: DoorMove.fromJson(json['move']),
       );
     }
     return null;
@@ -134,7 +219,9 @@ class GarageDoor {
       other.camera == camera &&
       other.sensor == sensor &&
       other.seenByCamera == seenByCamera &&
-      other.openPercent == openPercent;
+      other.openPercent == openPercent &&
+      other.knowsPresses == knowsPresses &&
+      other.move == move;
 
   @override
   int get hashCode => Object.hash(
@@ -145,13 +232,15 @@ class GarageDoor {
     sensor,
     seenByCamera,
     openPercent,
+    knowsPresses,
+    move,
   );
 
   @override
   String toString() =>
       'GarageDoor($name, $position, online: $online, camera: $camera, '
       'sensor: $sensor, seenByCamera: $seenByCamera, '
-      'openPercent: $openPercent)';
+      'openPercent: $openPercent, move: $move)';
 }
 
 /// A light on a smart plug, as the hub last saw it.
@@ -247,9 +336,12 @@ abstract interface class Hub {
   /// The garage door as last seen.
   Future<GarageDoor> garageDoor();
 
-  /// Opens or closes the garage door ([to] is open or closed). Completes
-  /// once it gets there, which takes up to a minute; throws if it doesn't.
-  Future<GarageDoor> moveGarageDoor(DoorPosition to);
+  /// Opens or closes the garage door ([to] is open or closed) for [press].
+  /// Completes once the opener has the command; [GarageDoor.move] then says
+  /// how it's going. (A hub that doesn't [GarageDoor.knowsPresses] answers
+  /// once the door gets there, up to a minute later.) After a
+  /// [HubUnreachableException] the command may or may not have arrived.
+  Future<GarageDoor> moveGarageDoor(DoorPosition to, Press press);
 
   /// The lights, in the order to show them.
   Future<List<Light>> lights();

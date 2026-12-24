@@ -132,7 +132,7 @@ class HttpHub implements Hub {
   }
 
   @override
-  Future<GarageDoor> moveGarageDoor(DoorPosition to) async {
+  Future<GarageDoor> moveGarageDoor(DoorPosition to, Press press) async {
     final action = switch (to) {
       DoorPosition.open => 'open',
       DoorPosition.closed => 'close',
@@ -147,12 +147,13 @@ class HttpHub implements Hub {
           'Content-Type': 'application/json',
           // The hub refuses a command that took too long to arrive, so one
           // held up on the way never moves the door late.
-          'X-Sent-At': '${DateTime.now().millisecondsSinceEpoch}',
+          'X-Sent-At': '${press.at.millisecondsSinceEpoch}',
+          'X-Command-Id': press.id,
         },
         body: jsonEncode({'action': action}),
       ),
-      // The hub answers once the door gets there: its 30 s travel time
-      // plus a margin.
+      // An older hub answers once the door gets there: its 30 s travel
+      // time plus a margin.
       timeout: const Duration(seconds: 70),
     );
     return GarageDoor.fromJson(body) ??

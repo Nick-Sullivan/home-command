@@ -156,6 +156,25 @@ impl Outcome {
     }
 }
 
+/// A command that was sent, for [`wait`].
+#[derive(Debug, Clone)]
+pub struct Sent {
+    /// Where the door was before.
+    from: Position,
+    at: tokio::time::Instant,
+    /// How long to give it.
+    limit: Duration,
+}
+
+/// What [`begin`] did.
+#[derive(Debug, Clone)]
+pub enum Begun {
+    /// It was already there; nothing was sent.
+    AlreadyThere(DoorState),
+    /// One command was sent, and the opener confirmed it.
+    Sent(Sent),
+}
+
 /// Opens or closes the door with **one** command, then polls until it gets
 /// there. Never sends a second command: on timeout it returns
 /// [`OperateError::TimedOut`] and the caller decides what to do.
@@ -165,6 +184,22 @@ pub async fn operate(
     target: Position,
     opts: &OperateOptions,
 ) -> Result<Outcome, OperateError> {
+    match begin(client, channel, target, opts).await? {
+        Begun::AlreadyThere(state) => Ok(Outcome::AlreadyThere(state)),
+        Begun::Sent(sent) => wait(client, channel, target, opts, sent)
+            .await
+            .map(Outcome::Moved),
+    }
+}
+
+/// The first half of [`operate`]: sends the one command, unless the door is
+/// already there.
+pub async fn begin(
+    client: &MerossClient,
+    channel: u32,
+    target: Position,
+    opts: &OperateOptions,
+) -> Result<Begun, OperateError> {
     let info = system_all(client).await?;
     let current = info
         .doors
@@ -173,7 +208,7 @@ pub async fn operate(
         .cloned()
         .ok_or_else(|| MerossError::Reply(format!("no garage door on channel {channel}")))?;
     if current.position == target {
-        return Ok(Outcome::AlreadyThere(current));
+        return Ok(Begun::AlreadyThere(current));
     }
 
     let travel = match client
@@ -203,19 +238,34 @@ pub async fn operate(
         )
         .await?;
 
-    let limit = travel + opts.margin;
-    let started = tokio::time::Instant::now();
-    let mut last = current.position;
+    Ok(Begun::Sent(Sent {
+        from: current.position,
+        at: tokio::time::Instant::now(),
+        limit: travel + opts.margin,
+    }))
+}
+
+/// The second half of [`operate`]: polls until the door gets there. Sends
+/// nothing.
+pub async fn wait(
+    client: &MerossClient,
+    channel: u32,
+    target: Position,
+    opts: &OperateOptions,
+    sent: Sent,
+) -> Result<DoorState, OperateError> {
+    let limit = sent.limit;
+    let mut last = sent.from;
     loop {
         tokio::time::sleep(opts.poll_every).await;
         // A failed poll isn't a failed command; keep polling until the limit.
         if let Ok(now) = self::state(client, channel).await {
             if now.position == target {
-                return Ok(Outcome::Moved(now));
+                return Ok(now);
             }
             last = now.position;
         }
-        if started.elapsed() >= limit {
+        if sent.at.elapsed() >= limit {
             return Err(OperateError::TimedOut {
                 position: last,
                 after: limit,

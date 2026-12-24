@@ -24,13 +24,21 @@
 //!   door is (0 closed, 100 fully open, rough in between), only while
 //!   `state` comes from the camera. `online` is whether the opener answers.
 //!   `camera` is the camera that shows the door, or null)
-//! - `POST /api/garage-door` with `{"action":"open"|"close"}` and an
-//!   `X-Sent-At` header (when the phone sent it, unix milliseconds) → the
-//!   same shape once the door gets there (one command, never resent). 400
-//!   without `X-Sent-At`; 409 if it's more than [`COMMAND_MAX_AGE`] off the
-//!   hub's clock (held up on the way, or a clock is wrong), or if a command
-//!   is already running; 504 if the door didn't get there in its travel
-//!   time, 502 if the opener is unreachable. 404 if no door is configured.
+//!   Also `move`, the latest one the app asked for: `{"id": "..."|null,
+//!   "to": "open"|"closed", "state": "sending"|"moving"|"done"|"failed",
+//!   "error": "..."|null}`, or null if there hasn't been one. (Its being
+//!   there at all tells the app that this hub knows `X-Command-Id`.)
+//! - `POST /api/garage-door` with `{"action":"open"|"close"}`, `X-Sent-At`
+//!   (when the button was pressed, unix milliseconds) and `X-Command-Id` (a
+//!   random ID for the press) â†’ the same shape as soon as the opener has the
+//!   command; `move` then says how it's going. One press is one command,
+//!   however often it's sent: a copy gets the first one's result. The move
+//!   carries on if the phone goes away. 400 without `X-Sent-At`; 409 if it's
+//!   more than [`COMMAND_MAX_AGE`] off the hub's clock (held up on the way,
+//!   or a clock is wrong), from before the hub started, or if another move is
+//!   running; 504 if the door didn't get there in its travel time, 502 if the
+//!   opener is unreachable. 404 if no door is configured. Without
+//!   `X-Command-Id` (older apps) it answers once the door gets there.
 //! - `GET  /api/hub`                  → `{"id": "0123456789abcdef", "relay": "abc-ats.iot.<region>.amazonaws.com"|null}`
 //!   (the hub's relay id and the relay it's reachable through from outside
 //!   the home, see [`crate::relay`]; null if it has none)
@@ -64,8 +72,9 @@ use crate::kasa::plug;
 use crate::kasa::watch::LightStatus;
 use crate::meross::MerossClient;
 use crate::meross::Position;
-use crate::meross::door::{self, OperateError, OperateOptions, Outcome};
+use crate::meross::door::{self, Begun, OperateError, OperateOptions};
 use crate::meross::watch::DoorStatus;
+use crate::moves::{Failure, MoveView, Moves, Refused, Step};
 use crate::pairing::{PairError, PairRequest, Pairing};
 use crate::status::{DeviceBoard, Reachability, VERSION};
 use crate::tls::{Peer, TlsListener};
@@ -105,6 +114,10 @@ pub const COMMAND_MAX_AGE: Duration = Duration::from_secs(15);
 /// The header a door command carries: when the phone sent it, in unix
 /// milliseconds.
 pub const SENT_AT: &str = "x-sent-at";
+
+/// The header naming the press a door command is for, the same on every
+/// copy of it.
+pub const COMMAND_ID: &str = "x-command-id";
 
 /// What `/api/status` reports from, besides the door and lights.
 pub struct StatusSource {
@@ -149,8 +162,8 @@ pub struct GarageDoor {
     /// The door as its camera sees it, if it's watched through one.
     pub vision: Option<Arc<watch::Sender<VisionStatus>>>,
     pub operate: OperateOptions,
-    /// Held while a command runs, so two taps can't send two pulses.
-    pub busy: tokio::sync::Mutex<()>,
+    /// The moves the app asked for: one at a time, each press once.
+    pub moves: Moves,
 }
 
 impl ApiState {
@@ -223,9 +236,22 @@ async fn hub_info(State(state): State<ApiState>) -> Json<HubInfo> {
     Json(state.inner.hub.clone())
 }
 
-/// Refuses a command whose `X-Sent-At` is missing or more than
-/// [`COMMAND_MAX_AGE`] from `now_ms`.
-fn check_sent_at(headers: &HeaderMap, now_ms: u64) -> Result<(), (StatusCode, String)> {
+/// The press a command is for, if it says.
+fn command_id(headers: &HeaderMap) -> Result<Option<String>, (StatusCode, String)> {
+    let Some(id) = headers.get(COMMAND_ID) else {
+        return Ok(None);
+    };
+    match id.to_str() {
+        Ok(id) if (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            Ok(Some(id.into()))
+        }
+        _ => Err((StatusCode::BAD_REQUEST, "Bad X-Command-Id.".into())),
+    }
+}
+
+/// How old a command is. Refuses one whose `X-Sent-At` is missing or more
+/// than [`COMMAND_MAX_AGE`] from `now_ms`.
+fn check_sent_at(headers: &HeaderMap, now_ms: u64) -> Result<Duration, (StatusCode, String)> {
     let Some(sent) = headers
         .get(SENT_AT)
         .and_then(|v| v.to_str().ok())
@@ -246,7 +272,7 @@ fn check_sent_at(headers: &HeaderMap, now_ms: u64) -> Result<(), (StatusCode, St
         };
         return Err((StatusCode::CONFLICT, message));
     }
-    Ok(())
+    Ok(Duration::from_millis(now_ms.saturating_sub(sent)))
 }
 
 fn now_ms() -> u64 {
@@ -336,6 +362,9 @@ pub struct GarageDoorView {
     pub online: bool,
     /// The camera that shows the door, if one is set.
     pub camera: Option<String>,
+    /// The latest move the app asked for.
+    #[serde(rename = "move")]
+    pub last_move: Option<MoveView>,
 }
 
 /// The camera's view counts while its last frame is this recent.
@@ -360,6 +389,7 @@ fn view(door: &GarageDoor, status: DoorStatus) -> GarageDoorView {
         open_percent,
         online: status.online,
         camera: door.camera.clone(),
+        last_move: door.moves.latest(),
     }
 }
 
@@ -388,10 +418,23 @@ async fn operate_garage_door(
     let Some(door) = &state.inner.garage_door else {
         return no_door();
     };
-    if let Err((status, message)) = check_sent_at(&headers, now_ms()) {
+    let refuse = |(status, message): (StatusCode, String)| {
         warn!(door = %door.name, %message, "garage door command refused");
-        return error(status, message);
+        error(status, message)
+    };
+    let id = match command_id(&headers) {
+        Ok(id) => id,
+        Err(e) => return refuse(e),
+    };
+    // A copy of a press that's already in: how it went, however late.
+    if let Some(step) = id.as_deref().and_then(|id| door.moves.find(id)) {
+        info!(door = %door.name, "the same garage door press again");
+        return answer(door, step, false).await;
     }
+    let age = match check_sent_at(&headers, now_ms()) {
+        Ok(age) => age,
+        Err(e) => return refuse(e),
+    };
     let target = match serde_json::from_slice::<Action>(&body) {
         Ok(a) if a.action == "open" => Position::Open,
         Ok(a) if a.action == "close" => Position::Closed,
@@ -402,38 +445,85 @@ async fn operate_garage_door(
             );
         }
     };
-    let Ok(_guard) = door.busy.try_lock() else {
-        return error(StatusCode::CONFLICT, "The door is already moving.");
+    let to_the_end = id.is_none();
+    let started = door.moves.start(id, target, age, |step| {
+        info!(door = %door.name, %target, "garage door command from the app");
+        run_move(state.clone(), target, step)
+    });
+    match started {
+        Ok(step) => answer(door, step, to_the_end).await,
+        Err(Refused::Busy) => refuse((StatusCode::CONFLICT, "The door is already moving.".into())),
+        Err(Refused::Restarted) => refuse((StatusCode::CONFLICT, "The hub restarted.".into())),
+    }
+}
+
+/// Answers a command once the opener has it, or (`to_the_end`) once the door
+/// is there.
+async fn answer(door: &GarageDoor, mut step: watch::Receiver<Step>, to_the_end: bool) -> Response {
+    let ready = |s: &Step| match s {
+        Step::Sending => false,
+        Step::Moving => !to_the_end,
+        Step::Done | Step::Failed(_) => true,
     };
-    info!(door = %door.name, %target, "garage door command from the app");
-    let result = door::operate(&door.client, door.channel, target, &door.operate).await;
-    match result {
-        Ok(outcome) => {
-            let position = outcome.state().position;
-            door.status.send_modify(|s| {
-                s.online = true;
-                s.position = Some(position);
-            });
-            if let Outcome::Moved(_) = outcome {
-                info!(door = %door.name, %position, "garage door got there");
-            }
-            Json(view(door, *door.status.borrow())).into_response()
+    let Ok(step) = step.wait_for(ready).await.map(|s| s.clone()) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "The hub went wrong.");
+    };
+    match step {
+        Step::Failed(Failure {
+            message,
+            left: Some(position),
+        }) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({ "error": message, "state": position.to_string() })),
+        )
+            .into_response(),
+        Step::Failed(Failure { message, .. }) => error(StatusCode::BAD_GATEWAY, message),
+        _ => Json(view(door, *door.status.borrow())).into_response(),
+    }
+}
+
+/// One move, start to finish: one command, then polling. In a task of its
+/// own, so it doesn't stop when the phone's connection does.
+async fn run_move(state: ApiState, target: Position, step: watch::Sender<Step>) {
+    let Some(door) = &state.inner.garage_door else {
+        return;
+    };
+    let arrived = |position: Position| {
+        door.status.send_modify(|s| {
+            s.online = true;
+            s.position = Some(position);
+        });
+    };
+    let result = match door::begin(&door.client, door.channel, target, &door.operate).await {
+        Ok(Begun::AlreadyThere(now)) => Ok(now),
+        Ok(Begun::Sent(sent)) => {
+            step.send_replace(Step::Moving);
+            door::wait(&door.client, door.channel, target, &door.operate, sent).await
+        }
+        Err(e) => Err(e),
+    };
+    step.send_replace(match result {
+        Ok(now) => {
+            arrived(now.position);
+            info!(door = %door.name, position = %now.position, "garage door got there");
+            Step::Done
         }
         Err(OperateError::TimedOut { position, after }) => {
             warn!(door = %door.name, %position, ?after, "garage door didn't get there");
             door.status.send_modify(|s| s.position = Some(position));
-            let message = format!("The door is still {position} after {}s.", after.as_secs());
-            (
-                StatusCode::GATEWAY_TIMEOUT,
-                Json(json!({ "error": message, "state": position.to_string() })),
-            )
-                .into_response()
+            Step::Failed(Failure {
+                message: format!("The door is still {position} after {}s.", after.as_secs()),
+                left: Some(position),
+            })
         }
         Err(OperateError::Device(e)) => {
             warn!(door = %door.name, %e, "garage door command failed");
-            error(StatusCode::BAD_GATEWAY, format!("garage door: {e}"))
+            Step::Failed(Failure {
+                message: format!("garage door: {e}"),
+                left: None,
+            })
         }
-    }
+    });
 }
 
 /// Serves plain HTTP until the listener fails: no certificates, so only on

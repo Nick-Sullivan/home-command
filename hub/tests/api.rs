@@ -217,7 +217,7 @@ async fn hub_with_door_and_camera(
             margin: Duration::from_millis(200),
             default_travel: Duration::from_secs(5),
         },
-        busy: Default::default(),
+        moves: Default::default(),
     });
     tokio::spawn(async move { serve(listener, state).await.unwrap() });
     url
@@ -278,6 +278,7 @@ async fn garage_door_state_comes_from_the_watcher() {
             open_percent: None,
             online: true,
             camera: Some("garage".into()),
+            last_move: None,
         }
     );
 }
@@ -351,6 +352,129 @@ async fn a_second_tap_while_moving_is_409_and_sends_nothing() {
     assert_eq!(second.status(), 409);
     assert_eq!(first.await.unwrap().unwrap().status(), 504);
     assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+}
+
+/// The press `id`, sent (again).
+fn press(hub: &str, to: &str, id: &str) -> reqwest::RequestBuilder {
+    action(hub, to).header(hub::api::COMMAND_ID, id)
+}
+
+/// Waits for the latest move to end, one way or the other.
+async fn move_over(hub: &str) -> GarageDoorView {
+    for _ in 0..200 {
+        let v = door_view(hub).await;
+        if let Some(m) = &v.last_move
+            && (m.state == "done" || m.state == "failed")
+        {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the move never ended");
+}
+
+#[tokio::test]
+async fn a_press_answers_once_sent_and_its_move_is_followed_from_the_state() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    door_known(&hub).await;
+    let resp = press(&hub, "open", "press0001").send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(
+        body["move"],
+        json!({ "id": "press0001", "to": "open", "state": "moving", "error": null })
+    );
+    let end = move_over(&hub).await;
+    assert_eq!(end.last_move.unwrap().state, "done");
+    assert_eq!(end.state, "open");
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn copies_of_a_press_send_one_command() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    door_known(&hub).await;
+    // All at once...
+    let copies: Vec<_> = (0..8)
+        .map(|_| tokio::spawn(press(&hub, "open", "press0001").send()))
+        .collect();
+    for copy in copies {
+        assert_eq!(copy.await.unwrap().unwrap().status(), 200);
+    }
+    // ...one while it moves or just after, and one once it's long over, late.
+    let again = press(&hub, "open", "press0001").send().await.unwrap();
+    assert_eq!(again.status(), 200);
+    move_over(&hub).await;
+    let late = action_sent(&hub, "open", 20_000)
+        .header(hub::api::COMMAND_ID, "press0001")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(late.status(), 200);
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+
+    // Another press is another command.
+    let other = press(&hub, "close", "press0002").send().await.unwrap();
+    assert_eq!(other.status(), 200);
+    move_over(&hub).await;
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 2);
+}
+
+/// The phone's connection dropping used to drop the move with it, and let a
+/// second press pulse a moving door.
+#[tokio::test]
+async fn a_move_carries_on_without_the_phone_and_still_blocks_another() {
+    let fake = fake_meross::start(true, Behaviour::Stuck).await;
+    let hub = hub_with_door(&fake.url).await;
+    door_known(&hub).await;
+    // An older app, whose request stays open until the door gets there.
+    let gone = action(&hub, "close")
+        .timeout(Duration::from_millis(100))
+        .send()
+        .await;
+    assert!(gone.unwrap_err().is_timeout());
+    let second = press(&hub, "close", "press0002").send().await.unwrap();
+    assert_eq!(second.status(), 409);
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 1);
+
+    let end = move_over(&hub).await.last_move.unwrap();
+    assert_eq!(end.state, "failed");
+    assert!(end.error.unwrap().contains("still open after"));
+}
+
+#[tokio::test]
+async fn a_new_press_that_is_late_or_from_before_a_restart_sends_nothing() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    door_known(&hub).await;
+    for age in [20_000, 10_000] {
+        // The hub has only just started: 10 s ago was before that.
+        let resp = action_sent(&hub, "open", age)
+            .header(hub::api::COMMAND_ID, "press0001")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 409);
+    }
+    let bad = press(&hub, "open", "no spaces").send().await.unwrap();
+    assert_eq!(bad.status(), 400);
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 0);
+    assert_eq!(door_view(&hub).await.last_move, None);
+}
+
+#[tokio::test]
+async fn an_opener_that_doesnt_answer_fails_the_press_and_its_copies() {
+    let fake = fake_meross::start(false, Behaviour::Moves).await;
+    let hub = hub_with_door(&fake.url).await;
+    door_known(&hub).await;
+    fake.silent.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        let resp = press(&hub, "open", "press0001").send().await.unwrap();
+        assert_eq!(resp.status(), 502);
+    }
+    assert_eq!(fake.sets.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

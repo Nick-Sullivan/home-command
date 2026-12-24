@@ -332,16 +332,55 @@ void main() {
         );
       }),
     );
-    final before = DateTime.now().millisecondsSinceEpoch;
-    final door = await hub.moveGarageDoor(DoorPosition.closed);
+    final press = Press(
+      id: '0123456789abcdef',
+      at: DateTime.fromMillisecondsSinceEpoch(1700000000123),
+    );
+    final door = await hub.moveGarageDoor(DoorPosition.closed, press);
     expect(door.position, DoorPosition.closed);
     expect(sent.method, 'POST');
     expect(sent.url.path, '/api/garage-door');
     expect(jsonDecode(sent.body), {'action': 'close'});
-    // When it was sent, so the hub can refuse a late one.
-    final sentAt = int.parse(sent.headers['X-Sent-At']!);
-    expect(sentAt, greaterThanOrEqualTo(before));
-    expect(sentAt, lessThanOrEqualTo(DateTime.now().millisecondsSinceEpoch));
+    // When it was pressed, so the hub can refuse a late one, and which
+    // press it is, so the hub runs it once.
+    expect(sent.headers['X-Sent-At'], '1700000000123');
+    expect(sent.headers['X-Command-Id'], '0123456789abcdef');
+  });
+
+  test('every press has its own ID, in the form the hub takes', () {
+    final ids = {for (var i = 0; i < 100; i++) Press.now().id};
+    expect(ids, hasLength(100));
+    expect(ids, everyElement(matches(RegExp(r'^[0-9a-f]{32}$'))));
+  });
+
+  test('the door says how the latest move is going, if the hub does', () {
+    GarageDoor read(String more) => GarageDoor.fromJson(
+      jsonDecode('{"name":"garage_door","state":"open","online":true$more}')
+          as Map<String, dynamic>,
+    )!;
+    // An older hub.
+    expect(read('').knowsPresses, isFalse);
+    expect(read('').move, isNull);
+    // No move yet.
+    expect(read(',"move":null').knowsPresses, isTrue);
+    expect(read(',"move":null').move, isNull);
+    expect(
+      read(
+        ',"move":{"id":"abcdefgh","to":"closed","state":"moving","error":null}',
+      ).move,
+      const DoorMove(id: 'abcdefgh', step: MoveStep.moving),
+    );
+    expect(
+      read(
+        ',"move":{"id":null,"to":"closed","state":"failed",'
+        '"error":"The door is still open after 45s."}',
+      ).move,
+      const DoorMove(
+        id: null,
+        step: MoveStep.failed,
+        error: 'The door is still open after 45s.',
+      ),
+    );
   });
 
   test('a door that didn\'t get there passes on the hub\'s message', () async {
@@ -356,7 +395,7 @@ void main() {
       ),
     );
     await expectLater(
-      hub.moveGarageDoor(DoorPosition.closed),
+      hub.moveGarageDoor(DoorPosition.closed, Press.now()),
       throwsA(
         isA<HubException>().having(
           (e) => e.message,

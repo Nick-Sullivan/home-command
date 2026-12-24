@@ -34,6 +34,8 @@ class RoutedHub implements Hub {
     HubMaker? hubAt,
     Stream<void>? networkChanges,
     Duration retryAfterChange = const Duration(seconds: 3),
+    Duration resendAfter = const Duration(seconds: 2),
+    Duration resendFor = const Duration(seconds: 10),
   }) {
     final make =
         hubAt ??
@@ -45,6 +47,8 @@ class RoutedHub implements Hub {
       relay,
       make,
       retryAfterChange,
+      resendAfter,
+      resendFor,
     ).._listen(networkChanges);
   }
 
@@ -55,6 +59,8 @@ class RoutedHub implements Hub {
     this.relay,
     this._hubAt,
     this._retryAfterChange,
+    this._resendAfter,
+    this._resendFor,
   ) {
     // Choose now, so the first screen doesn't wait for it and, at home,
     // the relay is learned even if nothing is opened.
@@ -75,6 +81,13 @@ class RoutedHub implements Hub {
     _chosenAt = null;
     _choosing = null;
     _generation++;
+    for (final waiting in _waiting.toList()) {
+      if (!waiting.isCompleted) {
+        waiting.completeError(
+          const HubUnreachableException('The network changed.'),
+        );
+      }
+    }
     _settle(_generation, retriesAfterChange);
   }
 
@@ -104,6 +117,30 @@ class RoutedHub implements Hub {
   /// Bumped by [networkChanged], so a choice made on the old network isn't
   /// kept.
   int _generation = 0;
+
+  /// Completed with an error by [networkChanged], for whoever is waiting on
+  /// a reply that may never come over the old network.
+  final _waiting = <Completer<Object?>>{};
+
+  /// [reply], or a [HubUnreachableException] as soon as the network changes.
+  Future<T> _orChange<T>(Future<T> reply) async {
+    final change = Completer<T>();
+    _waiting.add(change);
+    try {
+      return await Future.any([reply, change.future]);
+    } finally {
+      _waiting.remove(change);
+    }
+  }
+
+  /// A garage door press with no reply is sent again this often...
+  final Duration _resendAfter;
+
+  /// ...for this long.
+  final Duration _resendFor;
+
+  /// Whether the hub said it runs each press once.
+  bool _knowsPresses = false;
 
   final String pin;
   final AppSettings settings;
@@ -215,23 +252,98 @@ class RoutedHub implements Hub {
     );
   }
 
-  /// Runs [request] on the chosen route. If the hub can't be reached that
-  /// way, the route is chosen again next time and, for a [retry]able
-  /// request (one that only reads), at once.
-  Future<T> _use<T>(
-    Future<T> Function(HttpHub hub) request, {
-    bool retry = false,
-  }) async {
+  /// Runs [request] on the chosen route, once. If the hub can't be reached
+  /// that way, the route is chosen again next time.
+  Future<T> _once<T>(Future<T> Function(HttpHub hub) request) async {
     final hub = await _choose();
     try {
       return await request(hub);
     } on HubUnreachableException {
       _route = null;
-      if (!retry) rethrow;
-      final again = await _choose();
-      if (again == hub) rethrow;
-      return request(again);
+      rethrow;
     }
+  }
+
+  /// Runs a [request] that only reads. If the hub can't be reached it's
+  /// asked again the other way, once; and whenever the network changes
+  /// meanwhile, at once.
+  Future<T> _read<T>(Future<T> Function(HttpHub hub) request) async {
+    var askedAgain = false;
+    while (true) {
+      final generation = _generation;
+      HttpHub? hub;
+      try {
+        return await _orChange(
+          _choose().then((chosen) {
+            hub = chosen;
+            return request(chosen);
+          }),
+        );
+      } on HubUnreachableException {
+        if (generation != _generation) continue;
+        _route = null;
+        // Neither way reaches it.
+        if (hub == null || askedAgain) rethrow;
+        if (await _choose() == hub) rethrow;
+        askedAgain = true;
+      }
+    }
+  }
+
+  /// Sends a [request] that the hub runs once however often it's sent: again
+  /// by whichever way works then, when it fails, the network changes or no
+  /// reply comes. Copies already sent stay out; the first reply wins, and
+  /// only the hub's own refusal ends it early.
+  Future<T> _untilAnswered<T>(Future<T> Function(HttpHub hub) request) {
+    final answer = Completer<T>();
+    var failure = const HubUnreachableException("Can't reach the hub.");
+    var copies = 0;
+
+    Future<void> send() async {
+      final copy = ++copies;
+      HttpHub? hub;
+      try {
+        hub = await _choose();
+        // Answered meanwhile, or a later copy waited for the same route.
+        if (answer.isCompleted || copy != copies) return;
+        debugPrint('press: copy $copy by ${hub == _home ? 'home' : 'relay'}');
+        final reply = await request(hub);
+        if (answer.isCompleted) return;
+        debugPrint('press: copy $copy answered');
+        answer.complete(reply);
+      } on HubUnreachableException catch (e) {
+        failure = e;
+        if (hub == null || _route == hub) _route = null;
+        rethrow;
+      } catch (e, stack) {
+        if (!answer.isCompleted) answer.completeError(e, stack);
+      }
+    }
+
+    Future<void> keepSending() async {
+      final clock = Stopwatch()..start();
+      while (!answer.isCompleted && clock.elapsed < _resendFor) {
+        final left = _resendFor - clock.elapsed;
+        final generation = _generation;
+        try {
+          await _orChange(
+            send(),
+          ).timeout(left < _resendAfter ? left : _resendAfter);
+        } on TimeoutException {
+          // Nothing came back: check the route again.
+          _route = null;
+        } on HubUnreachableException {
+          // Straight away on a new network, else not in a tight loop.
+          if (generation == _generation) {
+            await Future<void>.delayed(_resendAfter ~/ 4);
+          }
+        }
+      }
+      if (!answer.isCompleted) answer.completeError(failure);
+    }
+
+    unawaited(keepSending());
+    return answer.future;
   }
 
   @override
@@ -241,24 +353,31 @@ class RoutedHub implements Hub {
   Future<void> pair(String code) => _home.pair(code);
 
   @override
-  Future<List<Camera>> cameras() => _use((h) => h.cameras(), retry: true);
+  Future<List<Camera>> cameras() => _read((h) => h.cameras());
 
   @override
   Future<SessionDescription> answer(String camera, SessionDescription offer) =>
-      _use((h) => h.answer(camera, offer));
+      _once((h) => h.answer(camera, offer));
 
   @override
-  Future<GarageDoor> garageDoor() => _use((h) => h.garageDoor(), retry: true);
+  Future<GarageDoor> garageDoor() async {
+    final door = await _read((h) => h.garageDoor());
+    _knowsPresses = door.knowsPresses;
+    return door;
+  }
 
-  // Commands are never retried: one press, at most one command.
+  // One press, at most one command: it's only sent again to a hub that
+  // knows it by its ID.
   @override
-  Future<GarageDoor> moveGarageDoor(DoorPosition to) =>
-      _use((h) => h.moveGarageDoor(to));
+  Future<GarageDoor> moveGarageDoor(DoorPosition to, Press press) =>
+      _knowsPresses
+      ? _untilAnswered((h) => h.moveGarageDoor(to, press))
+      : _once((h) => h.moveGarageDoor(to, press));
 
   @override
-  Future<List<Light>> lights() => _use((h) => h.lights(), retry: true);
+  Future<List<Light>> lights() => _read((h) => h.lights());
 
   @override
   Future<Light> switchLight(String name, {required bool on}) =>
-      _use((h) => h.switchLight(name, on: on));
+      _once((h) => h.switchLight(name, on: on));
 }

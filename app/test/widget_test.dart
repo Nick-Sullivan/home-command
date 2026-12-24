@@ -38,14 +38,18 @@ class _FakeHub implements Hub {
 
   @override
   Future<void> pair(String code) async {
-    if (down) throw HubException("Can't reach the hub at $address.");
+    if (down) {
+      throw HubUnreachableException("Can't reach the hub at $address.");
+    }
     pairCodes.add(code);
     if (pairError case final error?) throw HubException(error);
   }
 
   @override
   Future<List<Camera>> cameras() async {
-    if (down) throw HubException("Can't reach the hub at $address.");
+    if (down) {
+      throw HubUnreachableException("Can't reach the hub at $address.");
+    }
     return cameraList;
   }
 
@@ -71,13 +75,21 @@ class _FakeHub implements Hub {
 
   @override
   Future<GarageDoor> garageDoor() async {
-    if (down) throw HubException("Can't reach the hub at $address.");
+    if (down) {
+      throw HubUnreachableException("Can't reach the hub at $address.");
+    }
     return door;
   }
 
+  /// The latest press, and what completes it when the hub knows presses.
+  Press? press;
+  Completer<GarageDoor>? reply;
+
   @override
-  Future<GarageDoor> moveGarageDoor(DoorPosition to) async {
+  Future<GarageDoor> moveGarageDoor(DoorPosition to, Press press) async {
     moves.add(to);
+    this.press = press;
+    if (door.knowsPresses) return (reply = Completer()).future;
     moving = Completer();
     await moving!.future;
     if (moveError case final error?) throw HubException(error);
@@ -103,7 +115,9 @@ class _FakeHub implements Hub {
 
   @override
   Future<List<Light>> lights() async {
-    if (down) throw HubException("Can't reach the hub at $address.");
+    if (down) {
+      throw HubUnreachableException("Can't reach the hub at $address.");
+    }
     return lightList;
   }
 
@@ -835,13 +849,184 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('a hub that is down says so', (tester) async {
+    testWidgets('opened with the hub out of reach, it waits 10 s before '
+        'saying so', (tester) async {
       await _pumpApp(tester, saved: saved);
-      _hub('192.168.1.10:8080').down = true;
+      final hub = _hub('192.168.1.10:8080')..down = true;
       await tester.tap(_homeTile('garage-door'));
-      await tester.pumpAndSettle();
-      expect(find.text("Can't reach the hub at 192.168.1.10:8080."), findsOne);
+      await _openTransition(tester);
+      await tester.pump(const Duration(seconds: 8));
+      expect(find.byType(CircularProgressIndicator), findsOne);
+      expect(find.text('No connection'), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('No connection'), findsOne);
+
+      // Still trying.
+      hub.down = false;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(stateText(tester), 'Closed');
       await leave(tester);
+    });
+
+    group('with a hub that knows presses', () {
+      /// The door, with [press] at [step] if given.
+      GarageDoor at(
+        DoorPosition position, {
+        Press? press,
+        MoveStep step = MoveStep.moving,
+        String? error,
+      }) => GarageDoor(
+        name: 'garage_door',
+        position: position,
+        online: true,
+        knowsPresses: true,
+        move: press == null
+            ? null
+            : DoorMove(id: press.id, step: step, error: error),
+      );
+      String? line(WidgetTester tester, String name) =>
+          tester.widgetList<Text>(part(name)).singleOrNull?.data;
+
+      Future<void> pressOpen(WidgetTester tester) async {
+        await tester.tap(part('move'));
+        await tester.pumpAndSettle();
+        await tester.tap(part('confirm'));
+        await tester.pump();
+        // The dialog goes away.
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      Future<void> seconds(WidgetTester tester, int count) async {
+        for (var i = 0; i < count; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        await tester.pump();
+      }
+
+      testWidgets('a press shows Sending…, Opening…, then where it got', (
+        tester,
+      ) async {
+        final hub = await openDoor(tester, as: at(DoorPosition.closed));
+        await pressOpen(tester);
+        expect(hub.moves, [DoorPosition.open]);
+        expect(buttonText(tester), 'Sending…');
+        expect(buttonEnabled(tester), isFalse);
+
+        hub.door = at(DoorPosition.closed, press: hub.press);
+        hub.reply!.complete(hub.door);
+        await tester.pump();
+        expect(buttonText(tester), 'Opening…');
+        expect(buttonEnabled(tester), isFalse);
+
+        hub.door = at(DoorPosition.open, press: hub.press, step: MoveStep.done);
+        await seconds(tester, 1);
+        expect(stateText(tester), 'Open');
+        expect(buttonText(tester), 'Close');
+        expect(buttonEnabled(tester), isTrue);
+        expect(line(tester, 'error'), isNull);
+        await leave(tester);
+      });
+
+      testWidgets('a move that fails later says why', (tester) async {
+        final hub = await openDoor(tester, as: at(DoorPosition.closed));
+        await pressOpen(tester);
+        hub.door = at(DoorPosition.closed, press: hub.press);
+        hub.reply!.complete(hub.door);
+        await tester.pump();
+        hub.door = at(
+          DoorPosition.closed,
+          press: hub.press,
+          step: MoveStep.failed,
+          error: 'The door is still closed after 45s.',
+        );
+        await seconds(tester, 1);
+        expect(line(tester, 'error'), 'The door is still closed after 45s.');
+        expect(buttonText(tester), 'Open');
+        expect(buttonEnabled(tester), isTrue);
+        await leave(tester);
+      });
+
+      testWidgets('a lost hub shows Reconnecting…, then No connection', (
+        tester,
+      ) async {
+        final hub = await openDoor(tester, as: at(DoorPosition.closed));
+        hub.down = true;
+        await seconds(tester, 3);
+        expect(stateText(tester), 'Closed');
+        expect(line(tester, 'reconnecting'), 'Reconnecting…');
+        expect(line(tester, 'error'), isNull);
+        // It can still be pressed.
+        expect(buttonEnabled(tester), isTrue);
+
+        await seconds(tester, 11);
+        expect(line(tester, 'reconnecting'), isNull);
+        expect(line(tester, 'error'), 'No connection');
+        expect(stateText(tester), 'Closed');
+
+        hub.down = false;
+        await seconds(tester, 1);
+        expect(line(tester, 'error'), isNull);
+        expect(line(tester, 'reconnecting'), isNull);
+        await leave(tester);
+      });
+
+      testWidgets('a press with no answer that did arrive carries on', (
+        tester,
+      ) async {
+        final hub = await openDoor(tester, as: at(DoorPosition.closed));
+        hub.down = true;
+        await pressOpen(tester);
+        await seconds(tester, 9);
+        hub.reply!.completeError(const HubUnreachableException('gone'));
+        await tester.pump();
+        expect(buttonText(tester), 'Sending…');
+        expect(buttonEnabled(tester), isFalse);
+        expect(line(tester, 'reconnecting'), 'Reconnecting…');
+
+        hub
+          ..down = false
+          ..door = at(DoorPosition.opening, press: hub.press);
+        await seconds(tester, 1);
+        expect(buttonText(tester), 'Opening…');
+        expect(line(tester, 'reconnecting'), isNull);
+        expect(line(tester, 'error'), isNull);
+        expect(hub.moves, hasLength(1));
+        await leave(tester);
+      });
+
+      testWidgets('a press that never arrived says Not sent, once it '
+          'can\'t any more', (tester) async {
+        final hub = await openDoor(tester, as: at(DoorPosition.closed));
+        await pressOpen(tester);
+        await seconds(tester, 10);
+        hub.reply!.completeError(const HubUnreachableException('gone'));
+        // The hub is back without it, but a copy could still be on its way.
+        await seconds(tester, 3);
+        expect(line(tester, 'error'), isNull);
+        expect(line(tester, 'reconnecting'), 'Reconnecting…');
+        expect(buttonEnabled(tester), isFalse);
+
+        await seconds(tester, 4);
+        expect(line(tester, 'error'), 'Not sent');
+        expect(line(tester, 'reconnecting'), isNull);
+        expect(buttonText(tester), 'Open');
+        expect(buttonEnabled(tester), isTrue);
+        expect(hub.moves, hasLength(1));
+        await leave(tester);
+      });
+
+      testWidgets('a press the hub refuses says why', (tester) async {
+        final hub = await openDoor(tester, as: at(DoorPosition.closed));
+        await pressOpen(tester);
+        hub.reply!.completeError(
+          const HubException('The door is already moving.'),
+        );
+        await tester.pump();
+        expect(line(tester, 'error'), 'The door is already moving.');
+        expect(buttonEnabled(tester), isTrue);
+        await leave(tester);
+      });
     });
   });
 

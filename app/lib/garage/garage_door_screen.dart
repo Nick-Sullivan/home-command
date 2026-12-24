@@ -211,9 +211,11 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
                         const SizedBox(width: 12),
-                        Text(
-                          moving == DoorPosition.open ? 'Opening…' : 'Closing…',
-                        ),
+                        Text(switch (moving) {
+                          _ when _controller.sending => 'Sending…',
+                          DoorPosition.open => 'Opening…',
+                          _ => 'Closing…',
+                        }),
                       ],
                     ),
             ),
@@ -225,6 +227,13 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
               key: const ValueKey(('garage-door', 'error')),
               textAlign: TextAlign.center,
               style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ] else if (_controller.reconnecting) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Reconnecting…',
+              key: const ValueKey(('garage-door', 'reconnecting')),
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
             ),
           ],
         ],

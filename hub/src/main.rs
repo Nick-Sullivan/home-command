@@ -893,7 +893,7 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
             status,
             vision,
             operate: meross::door::OperateOptions::default(),
-            busy: Default::default(),
+            moves: Default::default(),
         });
     }
     for plug in &config.kasa {

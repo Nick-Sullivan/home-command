@@ -63,12 +63,31 @@ class _Network {
       '[{"name":"driveway_lights","on":true,"online":true}]',
       200,
     ),
+    '/api/garage-door' when req.method == 'POST' && refusal != null =>
+      http.Response('{"error":"$refusal"}', 409),
     '/api/garage-door' => http.Response(
-      '{"name":"garage_door","state":"closed","online":true}',
+      '{"name":"garage_door","state":"closed","online":true'
+      '${knowsPresses ? ',"move":null' : ''}}',
       200,
     ),
     _ => http.Response('{"error":"no"}', 404),
   };
+
+  /// Whether the hub runs each press once; an older one doesn't.
+  bool knowsPresses = true;
+
+  /// If set, the hub refuses to move the door, with this.
+  String? refusal;
+
+  /// Each copy of a press: where it went, its ID and its time.
+  final copies = <({String at, String? id, String? sentAt})>[];
+
+  /// Addresses that take a request and never reply (the network it came
+  /// over has gone), except to say the hub is up.
+  final silent = <String>{};
+
+  /// What silent requests wait on.
+  final late = <Completer<void>>[];
 
   /// Whether the relay's local port has gone (its connection dropped).
   bool relayGone = false;
@@ -78,6 +97,18 @@ class _Network {
     requests.add('$at ${req.method} ${req.url.path}');
     if ((at == _home && !homeUp) || (at == _relayPort && relayGone)) {
       throw http.ClientException('connection failed', req.url);
+    }
+    if (req.method == 'POST') {
+      copies.add((
+        at: at,
+        id: req.headers['X-Command-Id'],
+        sentAt: req.headers['X-Sent-At'],
+      ));
+    }
+    if (silent.contains(at) && req.url.path != '/api/health') {
+      final reply = Completer<void>();
+      late.add(reply);
+      await reply.future;
     }
     return _answer(req);
   }
@@ -188,15 +219,18 @@ void main() {
     expect(net.requests.last, '$_home GET /api/lights');
   });
 
-  test('a command that loses its route is never sent again', () async {
-    final net = _Network()..homeUp = false;
+  test('with an older hub, a press that loses its route is never sent '
+      'again', () async {
+    final net = _Network()
+      ..homeUp = false
+      ..knowsPresses = false;
     final hub = _routed(net, await _settings(_withRelay), _FakeRelay());
     await hub.garageDoor(); // the relay is chosen
     net
       ..homeUp = true
       ..relayGone = true;
     await expectLater(
-      hub.moveGarageDoor(DoorPosition.closed),
+      hub.moveGarageDoor(DoorPosition.closed, Press.now()),
       throwsA(isA<HubUnreachableException>()),
     );
     final commands = net.requests.where(
@@ -206,6 +240,150 @@ void main() {
     // The next request chooses again, and finds home.
     await hub.garageDoor();
     expect(hub.viaRelay, isFalse);
+  });
+
+  group('a press', () {
+    final press = Press.now();
+    late _Network net;
+    late _FakeRelay relay;
+    late StreamController<void> changes;
+
+    /// Away, on the relay, with a hub that knows presses.
+    Future<RoutedHub> away({
+      Duration resendAfter = const Duration(milliseconds: 100),
+      Duration resendFor = const Duration(milliseconds: 500),
+    }) async {
+      net = _Network()..homeUp = false;
+      relay = _FakeRelay();
+      changes = StreamController<void>();
+      final hub = RoutedHub(
+        address: _home,
+        pin: 'pin',
+        settings: await _settings(_withRelay),
+        relay: relay,
+        hubAt: net.hubAt,
+        networkChanges: changes.stream,
+        resendAfter: resendAfter,
+        resendFor: resendFor,
+      );
+      await hub.garageDoor();
+      expect(hub.viaRelay, isTrue);
+      return hub;
+    }
+
+    test('that gets its reply is sent once', () async {
+      final hub = await away();
+      await hub.moveGarageDoor(DoorPosition.open, press);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(net.copies, hasLength(1));
+    });
+
+    test('that loses its route is sent again the other way, the same '
+        'press', () async {
+      final hub = await away();
+      net
+        ..silent.add(_relayPort)
+        ..homeUp = true;
+      await hub.moveGarageDoor(DoorPosition.open, press);
+      final sentAt = '${press.at.millisecondsSinceEpoch}';
+      expect(net.copies, [
+        (at: _relayPort, id: press.id, sentAt: sentAt),
+        (at: _home, id: press.id, sentAt: sentAt),
+      ]);
+    });
+
+    test('goes again at once when the network changes', () async {
+      // Without the change it would wait a minute.
+      final hub = await away(
+        resendAfter: const Duration(minutes: 1),
+        resendFor: const Duration(minutes: 5),
+      );
+      net.silent.add(_relayPort);
+      final moved = hub.moveGarageDoor(DoorPosition.open, press);
+      await pumpEventQueue();
+      expect(net.copies.map((c) => c.at), [_relayPort]);
+      net.homeUp = true;
+      changes.add(null);
+      await moved.timeout(const Duration(seconds: 2));
+      expect(net.copies.map((c) => c.at), [_relayPort, _home]);
+    });
+
+    test('takes a late reply to an earlier copy, straight away', () async {
+      final hub = await away(
+        resendAfter: const Duration(milliseconds: 300),
+        resendFor: const Duration(minutes: 5),
+      );
+      net.silent.add(_relayPort);
+      final moved = hub.moveGarageDoor(DoorPosition.open, press);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(net.copies, hasLength(2));
+      net.late.first.complete();
+      // Not once the second copy's wait is over.
+      await moved.timeout(const Duration(milliseconds: 100));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(net.copies, hasLength(2));
+    });
+
+    test('is given up on after a while', () async {
+      final hub = await away();
+      net.relayGone = true;
+      relay.up = false;
+      final clock = Stopwatch()..start();
+      await expectLater(
+        hub.moveGarageDoor(DoorPosition.open, press),
+        throwsA(isA<HubUnreachableException>()),
+      );
+      expect(clock.elapsedMilliseconds, inInclusiveRange(450, 1500));
+      // Not sent late, once there's a way again.
+      net
+        ..homeUp = true
+        ..copies.clear();
+      changes.add(null);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(net.copies, isEmpty);
+    });
+
+    test('the hub refuses is not sent again', () async {
+      final hub = await away();
+      net.refusal = 'The door is already moving.';
+      await expectLater(
+        hub.moveGarageDoor(DoorPosition.open, press),
+        throwsA(
+          isA<HubException>().having(
+            (e) => e.message,
+            'message',
+            'The door is already moving.',
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(net.copies, hasLength(1));
+    });
+  });
+
+  test('a read stops waiting on the old network when it changes', () async {
+    final net = _Network()..homeUp = false;
+    final changes = StreamController<void>();
+    final hub = RoutedHub(
+      address: _home,
+      pin: 'pin',
+      settings: await _settings(_withRelay),
+      relay: _FakeRelay(),
+      hubAt: net.hubAt,
+      networkChanges: changes.stream,
+    );
+    await hub.lights();
+    net.silent.add(_relayPort);
+    final lights = hub.lights();
+    await pumpEventQueue();
+    // Twice: the first change isn't home yet.
+    changes.add(null);
+    await pumpEventQueue();
+    net.homeUp = true;
+    changes.add(null);
+    // Not after the 8 s a silent request gets.
+    await lights.timeout(const Duration(seconds: 1));
+    expect(net.requests.last, '$_home GET /api/lights');
   });
 
   test('isUp only asks the home address, even with a relay', () async {

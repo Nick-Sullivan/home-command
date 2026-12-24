@@ -7,6 +7,7 @@ Everything runs **on this Windows laptop** on the home Wi-Fi; no Pi yet. Device 
 - **Hub** (Rust, `hub/`; commands in README): talks to the **Dahua NVR**. All cameras are channels on it; see the verify skill for its quirks.
 - **go2rtc** (`config/go2rtc.yaml`) restreams the 6 working cameras. Garage goes through ffmpeg to fix its broken timestamps.
 - **Garage door** (Meross MSG100, `hub/src/meross/`): state polling, open/close with poll-until-there (never resends), `cargo hub meross info|state|open|close`. Open and close were pressed by the user in the app on 2026-12-04 and worked. Quirks are in the add-device skill.
+- **Garage presses across a network change** (2026-12-24; `hub/src/moves.rs`, `app/lib/hub/routed_hub.dart`): each press has an ID (`X-Command-Id`) that the hub runs once, in a task of its own, so a phone dropping off doesn't end the move. The app sends the same press again for up to 10 s, by home or the relay, whichever answers, then follows it through `move` in `GET /api/garage-door`. It only sends again if the hub's door reply has `move`; with an older hub it sends once. Checked on an emulator with the fake opener, switching Wi-Fi and mobile data (the relay only in tests); not yet on the phone, the Pi or the real door.
 - **Driveway lights** (Kasa HS110 plug, `hub/src/kasa/`): local protocol on TCP 9999, no login. State polling, on/off with read-back, `cargo hub kasa info|state|on|off`. Switched on and off by the user from the app on 2026-12-04. Quirks are in the add-device skill.
 - **Pairing + mTLS** (phase 4, 2026-12-12; `hub/src/pairing.rs`, `hub/src/tls.rs`, `app/.../HubTls.kt`): the hub makes its own CA; `hub pair <name>` (on the Pi: `deploy/pi/pair.ps1`) shows a QR with the CA fingerprint and a one-time code; the app's Android Keystore key gets a client certificate; `hub unpair` revokes. Phones use HTTPS on `:8443` and need a paired certificate; plain HTTP is localhost-only (`:8080`, for the status page and updater). Checked on the emulator against the laptop hub (pair, read lights, unpair → refused); not yet on the phone or the Pi.
 - **Hub API** (`hub/src/api.rs`): the camera list, the WebRTC handshake passed through to go2rtc, `GET`/`POST /api/garage-door`, and `GET /api/lights` / `POST /api/lights/{name}`.
@@ -31,6 +32,7 @@ Phase 1 is done apart from its monitoring (alert after N failed polls). Later, n
 - **Claude never opens or closes the real door**, by any route: CLI, curl, the API or app taps. The user tests movement themselves by pressing the button in the app on their phone. Whenever Claude runs open/close (tests, emulator screenshots), the hub points at the fake Meross on localhost. Reading the door's state is always fine.
 - Tests never touch the device; they use recorded traffic and a fake on localhost.
 - The CLI's open/close asks for confirmation unless given `--yes`.
+- **One press, at most one command to the opener:** a second pulse stops or reverses a moving door. Only copies of the same press (same `X-Command-Id` and `X-Sent-At`) may be sent again, and only to a hub that reports `move`.
 
 ## Working rules
 - **Build only what was asked.** Suggest extras and wait for a yes. (A motion detector built unasked on 2026-11-29 was undone.)
@@ -59,7 +61,7 @@ Design a control before writing it. Words, placement and appearance are the feat
 - **Pick the control by meaning.** A switch turns one thing on or off; named alternatives are a `SegmentedButton`; several of one kind are chips.
 - **Place it deliberately**, next to related ones, in an order that reads naturally.
 - **Look at it before calling it done.** Screenshot it on the emulator and show the user.
-- **Copy: show, don't tell.** No subtitles or helper lines restating what the UI makes evident; add text only when the user can't otherwise know something. When asked to trim copy, delete it.
+- **Copy: show, don't tell.** No subtitles or helper lines restating what the UI makes evident; add text only when the user can't otherwise know something. When asked to trim copy, delete it. Status text is a word or two ("Reconnecting…", "Not sent"), never a sentence.
 
 ## Goal
 

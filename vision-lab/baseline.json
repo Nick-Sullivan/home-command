@@ -1,0 +1,61 @@
+{
+  "detector": "aba73db1d456bf224f03203d1dfeaadf3e0a5161d3d2fc5c54872a54018368a5",
+  "clips": {
+    "day-close-car-leaves": {
+      "labels": "b4ef38e2175bd88b9d8ee78cb9ad3767669bf9f32186bec6fa8d10335c6dfc1d",
+      "points": 84.9
+    },
+    "day-close-car-outside": {
+      "labels": "ab75f0939a6c9e76b06c8ba1641b86528df36cbe4e1455a03d12a0a4d10e9c1d",
+      "points": 90.16
+    },
+    "day-open-car-leaves": {
+      "labels": "5bfab6bcd0efad8075ca960215e9d751a9edb7619d1b76b7780225e40c83b8ab",
+      "points": 96.5
+    },
+    "day-open-close": {
+      "labels": "0d782632e607aeb690ac4fdf876fa09af595484ff06ef6a612547cbeae161f3a",
+      "points": 89.68
+    },
+    "day-open-lights-off": {
+      "labels": "5ff240be159cbad81bd83de351a6d732db8e4ad208dfc722056fd0289ab02d83",
+      "points": 93.29
+    },
+    "day-stop-halfway": {
+      "labels": "ba9efdeb90796e0baf028e8f72b589749267aab980ee91115f8da4e54ac154a2",
+      "points": 87.43
+    },
+    "dusk-open-car-arrives": {
+      "labels": "789fe3fb87acc708997f9e4fcf6043e7f2dc530adb517805d9faea514559a314",
+      "points": 97.08
+    },
+    "dusk-open-close": {
+      "labels": "094f8a624852aa8a95fb1b75e7e7f446269759eeef4f10f42128c9e3520a056b",
+      "points": 88.05
+    },
+    "dusk-open-close2": {
+      "labels": "b4584d5a2c185575636ed7c237ef01beb1116a12a7405366c77e4764cd3f7ec2",
+      "points": 87.1
+    },
+    "lights-off-car": {
+      "labels": "2a9d1b7c786535add47e0a7908b3cc12bbe2dffe9285f5eba55e10c28c97f256",
+      "points": 100.0
+    },
+    "lights-off-empty": {
+      "labels": "2601a48bc768e62202fd7dd6313427d4e2efb29d7ad84aca62c574280fd6fd2b",
+      "points": 100.0
+    },
+    "night-bump": {
+      "labels": "7d67a57ac23e6bc97063c55da1bb52854cf0418579c5efba13a567da2ff9d17e",
+      "points": 83.56
+    },
+    "night-light": {
+      "labels": "5711400102b42157adcf48b8ac0ca2659a4cb6882e25af51084010117d921d00",
+      "points": 100.0
+    },
+    "night-open-close": {
+      "labels": "77ce95a67deb3a24d038b984a152e9050341f1aa49cdbf15ab34fc3c68f5e774",
+      "points": 83.14
+    }
+  }
+}

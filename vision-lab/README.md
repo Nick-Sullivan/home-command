@@ -15,16 +15,41 @@ footage of the garage.
 1. Get it: `.\vision-lab\pull.ps1` fetches what the hub recorded by itself
    (below). Or record one: `.\vision-lab\record.ps1 <name>`; you move the
    door from the app.
-2. Label it: `uv run label.py <name>`, then write `data/<name>/labels.csv`
+2. Rename the folder by what it shows (`day-open-car-leaves`): clip names are
+   committed in `baseline.json`, and a date would tell people when you come
+   and go.
+3. Label it: `uv run label.py <name>`, then write `data/<name>/labels.csv`
    from the sheets (below).
-3. Score the hub's detector on every clip, from the repo root:
-   `cargo vision-eval`. It fails if any clip gets a state change wrong,
-   or the percentage more than 12 points off on average
-   (`cargo vision-eval <name> --dump <name>` prints that clip frame by
-   frame). If one does, change `hub/src/vision/` until every clip passes,
-   then `cargo test`.
-4. Ship it: commit, then tag a release (`git tag v0.x.y`, `git push --tags`).
+4. Score the hub's detector on every clip, from the repo root:
+   `cargo vision-eval`. If it gets the new clip wrong, change the detector
+   (below).
+5. Take the scores into the baseline: `cargo vision-eval --accept`, then
+   `cargo test`.
+6. Ship it: commit (with `vision-lab/baseline.json`), then tag a release (`git tag v0.x.y`, `git push --tags`).
    The Pi installs it within a minute.
+
+## Changing the detector
+
+The total score may not get worse; a single clip may, if the others make up for
+it. Each clip scores up to 100 points:
+
+- the percent of frames in the right state,
+- less 5 for each second its state changes show late, on average,
+- less 0.5 for each point the percentage is off, on average,
+- or 0 if a state change is wrong or missed, or the percentage is more than 12
+  points off on average.
+
+The total is the clips' average. `cargo vision-eval` prints both next to the last
+accepted ones (`vision-lab/baseline.json`), and fails if the total is lower or a
+clip is missing. New and relabelled clips count from the next run on.
+`cargo vision-eval <name>` scores one clip, and `--dump <name>` prints it frame
+by frame.
+
+`cargo vision-eval --accept` saves the scores, and refuses if the total got worse.
+
+After any edit to the detector (`align.rs`, `frame.rs`, `motion.rs` or
+`signals.rs`, even a comment), `cargo test` fails until you've accepted again.
+CI runs it too, so a release can't carry a detector that wasn't scored.
 
 The camera's framing (`[[vision]]` in hub.toml) only needs measuring again
 if the camera is moved for good; a bump is undone by the detector.

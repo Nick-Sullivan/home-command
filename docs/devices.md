@@ -76,8 +76,8 @@ cargo hub vision watch                # the door's state as the camera sees it, 
 cargo vision-eval                     # scores the detector on the labelled clips in vision-lab/data
 ```
 
-To add a clip: record it, label it, then run `cargo vision-eval`, which must
-pass every clip before a release.
+To add a clip or change the detector, see `vision-lab/README.md`: the total score
+may not get worse (`vision-lab/baseline.json`).
 
 ## Lights: Kasa HS110 plug
 

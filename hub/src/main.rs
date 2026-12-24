@@ -128,7 +128,8 @@ enum RemoteCommand {
 #[derive(Subcommand)]
 enum VisionCommand {
     /// Score the detector on the recorded, labelled clips (made with
-    /// vision-lab/record.ps1). Fails if any clip gets a state change wrong.
+    /// vision-lab/record.ps1). Fails if the total over every clip is worse
+    /// than last time (vision-lab/baseline.json).
     Eval {
         /// Clip names; every labelled clip if none.
         names: Vec<String>,
@@ -138,6 +139,13 @@ enum VisionCommand {
         /// Print every frame's reading for this clip.
         #[arg(long)]
         dump: Option<String>,
+        /// The last accepted scores.
+        #[arg(long, default_value = "vision-lab/baseline.json")]
+        baseline: PathBuf,
+        /// Take these scores into the baseline. Refused if the total is
+        /// worse. Scores every clip.
+        #[arg(long, conflicts_with = "names")]
+        accept: bool,
     },
     /// Print the door's state as the camera sees it, live, until Ctrl+C.
     /// Needs go2rtc running. Only reads.
@@ -361,9 +369,18 @@ fn vision_door(config: &Config) -> Result<&hub::config::VisionDoor> {
 async fn run_vision(config: &Config, command: VisionCommand) -> Result<()> {
     let door = vision_door(config)?;
     match command {
-        VisionCommand::Eval { names, data, dump } => {
+        VisionCommand::Eval {
+            names,
+            data,
+            dump,
+            baseline,
+            accept,
+        } => {
             let framing = door.framing();
-            tokio::task::spawn_blocking(move || eval_clips(&framing, &data, names, dump)).await?
+            tokio::task::spawn_blocking(move || {
+                eval_clips(&framing, &data, names, dump, &baseline, accept)
+            })
+            .await?
         }
         VisionCommand::Watch => watch_vision(config, door).await,
     }
@@ -374,42 +391,44 @@ fn eval_clips(
     data: &std::path::Path,
     names: Vec<String>,
     dump: Option<String>,
+    baseline_path: &std::path::Path,
+    accept: bool,
 ) -> Result<()> {
-    use hub::vision::eval::{Clip, evaluate, labelled};
-    let ffmpeg = hub::vision::ffmpeg();
-    let names = if names.is_empty() {
-        labelled(data)?
-    } else {
-        names
-    };
+    use hub::vision::baseline::Baseline;
+    use hub::vision::eval::{evaluate_all, labelled};
+    let every = names.is_empty();
+    let names = if every { labelled(data)? } else { names };
     if names.is_empty() {
         bail!("no labelled clips in {}", data.display());
     }
-    let mut failed = Vec::new();
-    for name in &names {
-        let clip = Clip::load(data, name, &ffmpeg)?;
-        let mut stdout = std::io::stdout();
-        let out: Option<&mut dyn std::io::Write> = if dump.as_deref() == Some(name.as_str()) {
-            println!("  secs state     travel     dx     dy sensor");
-            Some(&mut stdout)
-        } else {
-            None
+    let baseline = Baseline::load(baseline_path)?;
+    let ffmpeg = hub::vision::ffmpeg();
+    let (scores, dumped) = evaluate_all(data, &names, &ffmpeg, framing, dump.as_deref())?;
+    if dump.is_some() {
+        println!("  secs state     travel open     dx     dy sensor");
+        print!("{}", String::from_utf8_lossy(&dumped));
+    }
+    for score in &scores {
+        let failed = if score.passes() { "" } else { "FAILED, " };
+        let was = match baseline.was(score) {
+            Some(was) => format!("was {was:.1}"),
+            None => "new".into(),
         };
-        let score = evaluate(&clip, &ffmpeg, framing, out)?;
-        println!("{score}");
-        if !score.passes() {
-            failed.push(name.clone());
-        }
+        println!("{score}\n    {failed}{:.1} points, {was}", score.points());
     }
-    if !failed.is_empty() {
-        bail!(
-            "{} of {} clips wrong: {failed:?}",
-            failed.len(),
-            names.len()
-        );
+    if let Some(t) = baseline.totals(&scores) {
+        println!("total {:.2}, was {:.2}", t.now, t.was);
     }
-    println!("all {} clips right", names.len());
-    Ok(())
+    if !every {
+        return Ok(());
+    }
+    if accept {
+        baseline.accept(&scores)?.save(baseline_path)?;
+        println!("saved to {}", baseline_path.display());
+        Ok(())
+    } else {
+        baseline.check(&scores)
+    }
 }
 
 /// The door's state from its camera, live, with the opener's sensor

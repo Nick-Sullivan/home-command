@@ -1,7 +1,7 @@
 """A playable copy of a clip with its labels drawn under the picture, to check
 them by eye.
 
-    uv run view.py 2026-12-23_18-14-29       # -> data/<name>/labelled.mp4
+    uv run view.py day-open-car-leaves       # -> data/<name>/labelled.mp4
     uv run view.py                           # every clip that has labels
 
 Under the picture, at each moment: the label, what the live detector said

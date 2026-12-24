@@ -7,7 +7,8 @@
 //! - **Moves come from panel shift:** how far the door's pattern moved over
 //!   the last half second starts and reverses moves. Added up, it gives the
 //!   travel since the door was last closed. A move ends once the door has
-//!   been still for [`STILL_FOR`].
+//!   been still for [`STILL_FOR`]. Only a pattern that still matches can
+//!   start one ([`MATCH`]): lights going off change it without moving it.
 //! - **The bottom edge** catches a close starting from fully open (only a
 //!   sliver of door is in view then, so panel shift is slow), keeps that
 //!   close going while panel shift is weak near the top, and says whether an
@@ -83,6 +84,11 @@ const SHIFT_LAG: f64 = 0.5;
 /// Rows per SHIFT_LAG, frames in a row, to start a move.
 const START: f64 = 0.5;
 const START_FRAMES: i32 = 2;
+/// How well the door's pattern must match where it was SHIFT_LAG earlier for
+/// a frame to help start a move. When the garage lights go off, the best match
+/// is still some rows away, but a poor one: 0.40 at most on the clips, where no
+/// real move starts any later for this.
+const MATCH: f64 = 0.5;
 /// Rows per SHIFT_LAG, frames in a row, to reverse a move.
 const REVERSE: f64 = 1.0;
 const REVERSE_FRAMES: i32 = 5;
@@ -442,10 +448,10 @@ impl Detector {
         let (t0, before) = self.past.front().expect("just pushed");
         let measured = t - t0 > SHIFT_LAG * 0.8;
         let now = self.past.back().expect("just pushed").1.clone();
-        let shift = if measured {
-            panel_shift(before, &now).0
+        let (shift, matched) = if measured {
+            panel_shift(before, &now)
         } else {
-            0.0
+            (0.0, 0.0)
         };
         let steady = measured && correlation(before, &now) >= STEADY;
         let dt = self.prev_t.map_or(0.0, |prev| t - prev);
@@ -469,7 +475,10 @@ impl Detector {
         self.check_closed(&now, steady, closed, t);
         let f = &self.framing;
 
-        if shift < -START {
+        if self.moving.is_none() && matched < MATCH {
+            // Not the same picture moved, but a different one.
+            self.run = 0;
+        } else if shift < -START {
             self.run = self.run.min(0) - 1;
         } else if shift > START {
             self.run = self.run.max(0) + 1;
@@ -715,6 +724,63 @@ mod tests {
         assert!(at(14.5).travel > CLOSED_TRAVEL * 2.0, "{:?}", at(14.5));
         let end = at(22.0);
         assert_eq!((end.state, end.open_percent), (State::Closed, Some(0)));
+    }
+
+    /// The garage as real rows of brightness: the two door strips' row means
+    /// just before and after the lights went off with the door shut (the
+    /// `lights-off-car` clip), each spread over its half of the picture.
+    fn real_rows(when: &str) -> Gray {
+        let text = include_str!("../../tests/fixtures/vision/lights_off_rows.csv");
+        let rows: Vec<Vec<f32>> = text
+            .lines()
+            .filter_map(|l| {
+                let (key, values) = l.split_once(&format!(",{when},"))?;
+                assert!(key == "0" || key == "1");
+                Some(values.split(',').map(|v| v.parse().unwrap()).collect())
+            })
+            .collect();
+        assert_eq!(rows.len(), 2);
+        let mut g = Gray::new(frame::W, frame::H);
+        for (i, v) in g.data.iter_mut().enumerate() {
+            let (x, y) = (i % frame::W, i / frame::W);
+            *v = rows[usize::from(x >= 150)][y];
+        }
+        g
+    }
+
+    /// 24 Dec 2026: "opening" for 3 s when the garage lights went off.
+    #[test]
+    fn the_lights_going_off_isnt_an_opening() {
+        let (lit, dark) = (real_rows("lit"), real_rows("dark"));
+        let mut detector = Detector::new(framing());
+        for i in 0..160 {
+            let t = i as f64 / 20.0;
+            let g = if t < 3.0 { &lit } else { &dark };
+            let r = detector.update(g, t, Some(Position::Closed));
+            assert_eq!(r.state, State::Closed, "at {t} s");
+        }
+    }
+
+    #[test]
+    fn the_lights_going_off_as_the_door_starts_doesnt_hide_the_opening() {
+        let mut detector = Detector::new(framing());
+        let mut opening = None;
+        for i in 0..200 {
+            let t = i as f64 / 20.0;
+            // Up from 3 s, 8 rows a second.
+            let row = CLOSED_ROW - ((t - 3.0) * 8.0).clamp(0.0, 60.0);
+            let mut g = door_frame(row, 0.0);
+            if t >= 3.1 {
+                // Lit from behind instead: what was bright is dark.
+                g.data.iter_mut().for_each(|v| *v = 60.0 - *v * 0.25);
+            }
+            let r = detector.update(&g, t, Some(Position::Closed));
+            if r.state == State::Opening && opening.is_none() {
+                opening = Some(t);
+            }
+        }
+        let at = opening.expect("never opening");
+        assert!((3.0..4.5).contains(&at), "opening at {at} s");
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! (ignoring [`TOLERANCE`] either side of each labelled change), how often
 //! the state changed against how often it should have, how long each change
 //! took to show, and how far off the percentage was during moves, if the clip
-//! has a `percent.csv` (`vision-lab/percent.py`).
+//! has a `percent.csv` (`vision-lab/percent.py`). [`super::baseline`] compares
+//! the scores with the best so far.
 //!
 //! The clips are personal footage and stay on the laptop
 //! (`vision-lab/data/`, gitignored).
@@ -13,9 +14,11 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, bail};
 
+use super::baseline;
 use super::frame::{Gray, H, W};
 use super::source::decode_args;
 use super::{Detector, Framing, State};
@@ -64,6 +67,8 @@ pub struct Clip {
     pub labels: Vec<Segment>,
     /// How far open the door is: (seconds from the first frame, percent).
     pub percent: Vec<(f64, f64)>,
+    /// Hash of the label files.
+    pub labels_hash: String,
 }
 
 impl Clip {
@@ -76,13 +81,15 @@ impl Clip {
             sensor: sensor_csv(&dir.join("meross.csv"))?,
             labels: labels_csv(&dir.join("labels.csv"))?,
             percent: percent_csv(&dir.join("percent.csv"))?,
+            labels_hash: labels_hash(&dir)?,
             video,
         })
     }
 
-    /// The sensor's last reading at `t`.
+    /// The sensor's last reading at `t`. Before the first, that one: a clip
+    /// can start just ahead of it, and the live hub would have had one.
     pub fn sensor_at(&self, t: f64) -> Option<Position> {
-        let mut state = None;
+        let mut state = self.sensor.first().and_then(|&(_, reading)| reading);
         for &(when, reading) in &self.sensor {
             if when > t {
                 break;
@@ -183,6 +190,17 @@ fn percent_csv(path: &Path) -> Result<Vec<(f64, f64)>> {
         .collect()
 }
 
+fn labels_hash(dir: &Path) -> Result<String> {
+    let labels = std::fs::read_to_string(dir.join("labels.csv"))?;
+    let percent = dir.join("percent.csv");
+    let percent = if percent.exists() {
+        std::fs::read_to_string(percent)?
+    } else {
+        String::new()
+    };
+    Ok(baseline::hash([labels.as_str(), percent.as_str()]))
+}
+
 /// `start_s,end_s,state,...`; notes (the last column) never hold commas.
 fn labels_csv(path: &Path) -> Result<Vec<Segment>> {
     let text =
@@ -221,7 +239,9 @@ impl Decoder {
             .args(decode_args(&video.to_string_lossy(), false))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            // It warns about every pair of frames with the same timestamp;
+            // evaluate() notices if it stopped early.
+            .stderr(Stdio::null())
             .spawn()
             .with_context(|| format!("running {}", ffmpeg.display()))?;
         Ok(Self {
@@ -247,8 +267,11 @@ impl Drop for Decoder {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Score {
     pub name: String,
+    /// Hash of the labels it was scored against.
+    pub labels: String,
     pub accuracy: f64,
     pub changes: usize,
     pub expected_changes: usize,
@@ -256,7 +279,15 @@ pub struct Score {
     pub latencies: Vec<(String, String, Option<f64>)>,
     /// Points the percentage was off by during moves: average and worst.
     pub percent_off: Option<(f64, f64)>,
+    /// The same average, but a frame with no percentage counts as
+    /// [`PERCENT_OFF`], so that not showing one isn't a gain.
+    pub percent_cost: Option<f64>,
 }
+
+/// Points lost per second the changes show late, on average...
+const LATE_COST: f64 = 5.0;
+/// ...and per point the percentage is off by, on average.
+const PERCENT_COST: f64 = 0.5;
 
 impl Score {
     /// Every labelled change seen, no others, and the percentage about right.
@@ -264,6 +295,25 @@ impl Score {
         self.changes == self.expected_changes
             && self.latencies.iter().all(|(_, _, d)| d.is_some())
             && self.percent_off.is_none_or(|(mean, _)| mean <= PERCENT_OFF)
+    }
+}
+
+impl Score {
+    /// The clip's result as one number: the percent of frames right, less
+    /// what lateness and a wrong percentage cost. 0 if it doesn't pass.
+    pub fn points(&self) -> f64 {
+        if !self.passes() {
+            return 0.0;
+        }
+        let late: f64 = self
+            .latencies
+            .iter()
+            .filter_map(|(_, _, d)| *d)
+            .map(|d| d.max(0.0))
+            .sum();
+        let late = late / self.latencies.len().max(1) as f64;
+        let off = self.percent_cost.unwrap_or(0.0);
+        (self.accuracy * 100.0 - LATE_COST * late - PERCENT_COST * off).max(0.0)
     }
 }
 
@@ -279,7 +329,7 @@ impl fmt::Display for Score {
             .collect();
         write!(
             f,
-            "{:20} {:5.1}% right, {} changes (want {}); {}",
+            "{:22} {:5.1}% right, {} changes (want {}); {}",
             self.name,
             self.accuracy * 100.0,
             self.changes,
@@ -291,6 +341,54 @@ impl fmt::Display for Score {
         }
         Ok(())
     }
+}
+
+/// Clips scored at once: each has an ffmpeg of its own.
+const AT_ONCE: usize = 4;
+
+/// Scores several clips, in the order given. `dump` names a clip whose
+/// frames' readings to return too (see [`evaluate`]).
+pub fn evaluate_all(
+    data: &Path,
+    names: &[String],
+    ffmpeg: &Path,
+    framing: &Framing,
+    dump: Option<&str>,
+) -> Result<(Vec<Score>, Vec<u8>)> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(name) = names.get(i) else {
+                return done;
+            };
+            let mut dumped = Vec::new();
+            let score = Clip::load(data, name, ffmpeg).and_then(|clip| {
+                let out: Option<&mut dyn Write> = if dump == Some(name.as_str()) {
+                    Some(&mut dumped)
+                } else {
+                    None
+                };
+                evaluate(&clip, ffmpeg, framing, out)
+            });
+            done.push((i, score, dumped));
+        }
+    };
+    let mut done: Vec<_> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..AT_ONCE).map(|_| s.spawn(work)).collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().expect("scoring a clip panicked"))
+            .collect()
+    });
+    done.sort_by_key(|&(i, ..)| i);
+    let (mut scores, mut dumped) = (Vec::new(), Vec::new());
+    for (_, score, lines) in done {
+        scores.push(score?);
+        dumped.extend(lines);
+    }
+    Ok((scores, dumped))
 }
 
 /// Runs the detector over a clip and scores it. With `dump`, writes each
@@ -306,6 +404,7 @@ pub fn evaluate(
     let t0 = *clip.times.first().context("no frames")?;
     let mut states: Vec<(f64, State)> = Vec::with_capacity(clip.times.len());
     let mut off: Vec<f64> = Vec::new();
+    let mut unknown = 0usize;
     for (gray, &t) in Decoder::start(ffmpeg, &clip.video)?.zip(&clip.times) {
         let sensor = clip.sensor_at(t);
         let r = detector.update(&gray, t, sensor);
@@ -323,12 +422,19 @@ pub fn evaluate(
             )?;
         }
         states.push((t - t0, r.state));
-        if let (Some(want), Some(got)) = (clip.percent_at(t - t0), r.open_percent) {
-            off.push((f64::from(got) - want).abs());
+        match (clip.percent_at(t - t0), r.open_percent) {
+            (Some(want), Some(got)) => off.push((f64::from(got) - want).abs()),
+            (Some(_), None) => unknown += 1,
+            (None, _) => {}
         }
     }
-    if states.is_empty() {
-        bail!("{}: no frames decoded", clip.name);
+    if states.len() < clip.times.len() {
+        bail!(
+            "{}: only {} of {} frames decoded",
+            clip.name,
+            states.len(),
+            clip.times.len()
+        );
     }
 
     let (mut counted, mut right) = (0usize, 0usize);
@@ -354,10 +460,15 @@ pub fn evaluate(
         .collect();
     Ok(Score {
         name: clip.name.clone(),
+        labels: clip.labels_hash.clone(),
         accuracy: right as f64 / counted.max(1) as f64,
         changes,
         expected_changes: clip.labels.len() - 1,
         latencies,
+        percent_cost: (off.len() + unknown > 0).then(|| {
+            let sum = off.iter().sum::<f64>() + unknown as f64 * PERCENT_OFF;
+            sum / (off.len() + unknown) as f64
+        }),
         percent_off: (!off.is_empty()).then(|| {
             let mean = off.iter().sum::<f64>() / off.len() as f64;
             (mean, off.iter().copied().fold(0.0, f64::max))

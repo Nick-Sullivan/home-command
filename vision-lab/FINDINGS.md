@@ -1,6 +1,6 @@
 # Findings: the garage door's state from its camera
 
-December 2026, from 7 labelled clips. The hub runs the `motion` method
+December 2026, from 14 labelled clips. The hub runs the `motion` method
 (`hub/src/vision/`); this file records why, and what it can't do yet.
 
 ## The scene
@@ -24,7 +24,8 @@ The camera can be bumped: one recording moved it 15 px.
 
 Panel shift was the reliable signal: it saw every move start in every clip,
 day and night, car or not. Over all the clips, the largest shift with the
-door still was 0.42 rows, against a threshold of 0.5.
+door still was 0.42 rows, against a threshold of 0.5. (That was the first 7 clips;
+lights going off broke it, see below.)
 
 ## Scorecard (`cargo vision-eval`)
 
@@ -37,12 +38,19 @@ door still was 0.42 rows, against a threshold of 0.5.
 | night-bump (camera bumped mid-open) | 93.9% | 4 (4) | −0.3 / +1.1 s | +0.6 / +2.4 s |
 | night-light (lights and a person, door still) | 100% | 0 (0) | – | – |
 | night-open-close (car) | 91.8% | 4 (4) | +0.1 / +1.6 s | +1.2 / +2.5 s |
+| day-open-car-leaves | 99.6% | 2 (2) | +0.3 s / â€“ | +0.8 s / â€“ |
+| day-close-car-leaves | 98.0% | 2 (2) | â€“ / +1.6 s | â€“ / +1.3 s |
+| dusk-open-car-arrives | 100% | 2 (2) | +0.1 s / â€“ | +0.2 s / â€“ |
+| day-open-lights-off (lights off mid-open) | 99.1% | 2 (2) | +0.2 s / â€“ | +1.3 s / â€“ |
+| day-close-car-outside | 99.2% | 2 (2) | â€“ / 0.0 s | â€“ / +1.2 s |
+| lights-off-car (door still) | 100% | 0 (0) | â€“ | â€“ |
+| lights-off-empty (door still) | 100% | 0 (0) | â€“ | â€“ |
 
 "Right" is the share of frames in the labelled state, not counting 0.3 s
 either side of each change. A negative time means the state changed slightly
 before the label, which is within labelling accuracy. The Python lab gives the
-same states, but not the percentage or the way back from a false opening
-(below): those are only in the Rust.
+same states on the first 7 clips, but doesn't have the percentage, the way back
+from a false opening or the match check (below): those are only in the Rust.
 
 For comparison, the opener's sensor said "closed" 1.4–2.5 s after the door
 landed. It can't tell opening from open, or closing from open.
@@ -52,6 +60,13 @@ landed. It can't tell opening from open, or closing from open.
 - **Panel shift** is measured over the last 0.5 s. Two frames in a row past
   0.5 rows start a move; five frames past 1 row the other way reverse it.
   Adding the shift up gives the travel since the door was last closed.
+- **A move only starts on a good match:** the door's pattern must correlate at
+  least 0.5 with where it was 0.5 s earlier. On 24 Dec 2026 the garage lights
+  went off twice with the door shut, and it read as opening for about 3 s. A
+  lit picture against a black one matched at 0.06â€“0.17, but the best match was
+  still 2â€“4 rows up. At 0.5 no real move on the clips starts later; at 0.6 one
+  close starts 1.8 s later. Once the door is moving, weaker matches count
+  (`night-bump` goes down to 0.26).
 - **A move ends** when the door has been still for 1.5 s. This wait is most
   of the settle time.
 - **Fully open** means the edge stopped at the top and the door travelled at
@@ -109,9 +124,8 @@ check with `top` after the first release.
 ## Not yet known
 
 - **A door about 10–15 cm open reads as closed.** No clip has one.
-- **What starts a false opening.** Perhaps a light: in `night-light`, 2 s after
-  the garage light went off, panel shift read 5.9 rows with the door still. It
-  was ignored only because it was downwards and the door was closed.
+- **What started the false opening on 22 Dec 2026** (after dark, stuck for an
+  hour). Lights going off is likely, but there's no clip of it.
 - **Settling takes 1.2–2.5 s.** The edge reaching the floor could report
   closed sooner.
 - **Not recorded yet:** a person standing in front of the door

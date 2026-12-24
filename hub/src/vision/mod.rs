@@ -12,6 +12,7 @@
 //! detector with.
 
 pub mod align;
+pub mod baseline;
 pub mod eval;
 pub mod frame;
 pub mod mkv;

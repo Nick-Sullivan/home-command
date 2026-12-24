@@ -40,8 +40,8 @@ The pieces:
 - **The relay** (AWS IoT Core, set up with Terraform in `terraform/`) carries
   the app's encrypted connection to the hub when you're away from home. It
   can't read it.
-- **Releases**: tagging a version makes GitHub build the hub. The Pi installs
-  it by itself and goes back if it doesn't start.
+- **Releases**: pushing to main makes GitHub check, build and release the hub.
+  The Pi installs it by itself and goes back if it doesn't start.
 - **`config/hub.toml`** describes the home: its devices, their addresses and
   passwords. It's the one file that isn't in git.
 
@@ -83,20 +83,16 @@ it. What each device needs, and commands for checking one on its own:
 
 ### Deploy a new hub version
 
-Commit and push, then tag a new, higher version:
-
-```powershell
-git tag --list
-git tag v0.1.1
-git push origin v0.1.1
-```
-
-GitHub builds it (about 2 minutes). The Pi installs it within a minute and
-[http://hub.local/](http://hub.local/) shows the new version. A release
-that doesn't start is rolled back and never tried again. To install it
+Push to main. If anything the Pi runs has changed since the last release,
+GitHub checks, builds and releases it, with an automatic version like
+`v2026.12.24.31` (the date and the run number). The Pi installs it within a
+minute and [http://hub.local/](http://hub.local/) shows the new version. A
+release that doesn't start is rolled back and never tried again. To install it
 straight away: `.\deploy\pi\update-now.ps1`.
 
-- A tag with a hyphen (`v0.2.0-test`) builds, but the Pi ignores it.
+- To roll back, revert the commit on main: that makes a new release.
+- Changes to only the docs, the app or tests don't touch the Pi
+  (`deploy/changed-since-release.sh` decides).
 - A release never carries hub.toml. If your change adds a new setting,
   release first, then push the config.
 

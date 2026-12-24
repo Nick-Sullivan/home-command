@@ -1,5 +1,5 @@
 # Makes the Pi install the newest release now, instead of within a minute.
-# Run from the repo root after the release for your tag is published:
+# Run from the repo root after your push has been released:
 #   .\deploy\pi\update-now.ps1
 # It runs the same updater as the timer (deploy/pi/update.sh), so a release
 # that doesn't start is rolled back just the same.
@@ -34,5 +34,5 @@ if ($status -eq 255) {
 }
 if ($status -ne 0) { exit 1 }
 if (-not ($output -match '^Updating ')) {
-    Write-Host "Nothing new. If you just pushed a tag, its release may still be building: see the repo's Actions tab."
+    Write-Host "Nothing new. If you just pushed to main, its release may still be building: see the repo's Actions tab."
 }

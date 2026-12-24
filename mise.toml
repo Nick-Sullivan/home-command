@@ -18,7 +18,13 @@ run = [
   # discovery.rs needs a real LAN adapter with multicast; CI has none.
   "cargo test{% if env.CI is defined %} -- --skip a_browser_finds_the_hub_then_sees_it_go{% endif %}",
   "uv run --no-project --directory deploy/pi/status python -m unittest",
+  "mise run test-updater",
 ]
+
+[tasks.test-updater]
+description = "Test the Pi's updater (in WSL on Windows)"
+run = "bash deploy/pi/test_update.sh"
+run_windows = "wsl bash deploy/pi/test_update.sh"
 
 [tasks.build-hub]
 description = "Build the hub as the Pi runs it (CI does this on ARM)"

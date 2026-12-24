@@ -1,22 +1,44 @@
-# Pushing a tag like v0.3.0 builds the hub for the Pi (arm64) and publishes it
-# as a GitHub release; the Pi installs it within about a minute (see
-# deploy/README.md). A tag with a "-" (v0.3.0-rc1) becomes a prerelease,
-# which the Pi ignores.
+# Every push to main is checked, built, and released if something the Pi runs
+# has changed: the Pi installs the newest release within about a minute (see
+# deploy/README.md). Roll back by reverting the commit on main.
 #
-# Pushes to main run the same checks and build, without publishing: they
-# keep the Rust caches warm, because a tag's run can only restore caches
-# saved on main (GitHub scopes caches by branch).
+# Versions are automatic: v<UTC date>.<run number>. Run numbers belong to this
+# workflow FILE, and renaming it resets them, so don't.
 name: release
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
 
 permissions:
   contents: write
 
+# One at a time, and never stopped partway. A newer push replaces one that's
+# still waiting, and releases its changes too.
+concurrency:
+  group: release
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      hub: ${{ steps.plan.outputs.hub }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0   # with the tags, to find the last release
+      - id: plan
+        run: |
+          hub=$(bash deploy/changed-since-release.sh)
+          # Re-running an old run mustn't put old code back.
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "main has moved on: its own run will release it"
+            hub=false
+          fi
+          echo "hub=$hub" | tee -a "$GITHUB_OUTPUT"
+          echo "version=v$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT"
+
   check-hub:
     runs-on: ubuntu-24.04-arm
     steps:
@@ -31,9 +53,6 @@ jobs:
           fi
           rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-        with:
-          # Only main saves; tags restore what main saved.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The tools in mise.toml.
       - uses: jdx/mise-action@v4
         with:
@@ -51,8 +70,6 @@ jobs:
           working_directory: app
       # The Kotlin tests build the hub's relay code.
       - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/cache@v5
         with:
           path: |
@@ -68,6 +85,7 @@ jobs:
 
   # Alongside the checks rather than after them; publish waits for all.
   build:
+    needs: plan
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
@@ -81,16 +99,16 @@ jobs:
           fi
           rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: jdx/mise-action@v4
         with:
           version: 2026.3.17
       - name: Build
         env:
-          HUB_VERSION: ${{ github.ref_name }}   # shown on the status page
+          HUB_VERSION: ${{ needs.plan.outputs.version }}   # shown on the status page
         run: mise run build-hub
       - name: Package
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           pkg=dist/pkg
           mkdir -p "$pkg/config" "$pkg/deploy/pi/status"
@@ -99,11 +117,11 @@ jobs:
           cp deploy/pi/update.sh deploy/pi/GO2RTC_VERSION \
             deploy/pi/*.service deploy/pi/*.timer "$pkg/deploy/pi/"
           cp deploy/pi/status/server.py "$pkg/deploy/pi/status/"
-          echo "$GITHUB_REF_NAME" > "$pkg/VERSION"
+          echo "$VERSION" > "$pkg/VERSION"
           tar -czf dist/homecommand-aarch64.tar.gz -C "$pkg" .
           (cd dist && sha256sum homecommand-aarch64.tar.gz > homecommand-aarch64.tar.gz.sha256)
           file "$pkg/hub"
-      - if: startsWith(github.ref, 'refs/tags/')
+      - if: needs.plan.outputs.hub == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: release
@@ -111,8 +129,8 @@ jobs:
           retention-days: 1
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [check-hub, check-app, build]
+    if: needs.plan.outputs.hub == 'true'
+    needs: [plan, check-hub, check-app, build]
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/download-artifact@v7
@@ -123,9 +141,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" \
+          # --latest: it's what the Pi looks for.
+          gh release create "$VERSION" \
             dist/homecommand-aarch64.tar.gz dist/homecommand-aarch64.tar.gz.sha256 \
-            --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"
+            --target "$GITHUB_SHA" --latest --title "$VERSION" --generate-notes

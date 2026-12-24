@@ -63,8 +63,8 @@ To change the Wi-Fi, set the card up again from step 1.
 
 ## Release a new version
 
-See [Release](../README.md#release) in the main README. The first time you
-set up a Pi, push a tag, or the Pi has nothing to install.
+Push to main: see [the main README](../README.md#deploy-a-new-hub-version). A new
+Pi installs the latest release.
 
 The Pi checks for a new release every minute. To install it now, once
 the release has been published (the repo's Actions tab shows the build):

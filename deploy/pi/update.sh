@@ -14,7 +14,9 @@
 #
 # Overrides, for testing: HOMECOMMAND_CONFIG (hub.toml), HOMECOMMAND_REPO,
 # HOMECOMMAND_ROOT, HOMECOMMAND_STATE, HOMECOMMAND_TAG (skip the lookup),
-# HOMECOMMAND_BASE_URL (where <tag>/homecommand-aarch64.tar.gz is), SYSTEMCTL.
+# HOMECOMMAND_BASE_URL (where <tag>/homecommand-aarch64.tar.gz is), SYSTEMCTL,
+# HOMECOMMAND_PREFIX (put before /etc/systemd and /usr/local), HOMECOMMAND_HEALTH,
+# HOMECOMMAND_TRIES and HOMECOMMAND_TRY_EVERY (seconds). See test_update.sh.
 set -euo pipefail
 
 CONFIG="${HOMECOMMAND_CONFIG:-/etc/homecommand/hub.toml}"
@@ -22,7 +24,10 @@ ROOT="${HOMECOMMAND_ROOT:-/opt/homecommand}"
 STATE="${HOMECOMMAND_STATE:-/var/lib/homecommand}"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
 ASSET=homecommand-aarch64.tar.gz
-HEALTH=http://localhost:8080/api/health
+PREFIX="${HOMECOMMAND_PREFIX:-}"
+HEALTH="${HOMECOMMAND_HEALTH:-http://localhost:8080/api/health}"
+TRIES="${HOMECOMMAND_TRIES:-12}"   # how often to ask a new release if it's up
+TRY_EVERY="${HOMECOMMAND_TRY_EVERY:-5}"
 KEEP=3   # releases kept on disk, the live one included
 
 mkdir -p "$ROOT/releases" "$ROOT/go2rtc" "$STATE"
@@ -70,14 +75,14 @@ esac
 BASE_URL="${HOMECOMMAND_BASE_URL:-https://github.com/$REPO/releases/download}"
 
 function wait_for {
-  # Run a command until it succeeds, up to $1 tries 5 seconds apart.
+  # Run a command until it succeeds, up to $1 tries $TRY_EVERY seconds apart.
   local tries="$1"
   shift
   for _ in $(seq 1 "$tries"); do
     if "$@" >/dev/null 2>&1; then
       return 0
     fi
-    sleep 5
+    sleep "$TRY_EVERY"
   done
   return 1
 }
@@ -123,13 +128,13 @@ function install_units {
   # Returns 0 if any of them changed.
   local dir="$1" changed=1 unit
   for unit in hub.service go2rtc.service homecommand-update.service homecommand-update.timer; do
-    if ! cmp -s "$dir/deploy/pi/$unit" "/etc/systemd/system/$unit"; then
-      install -m 644 "$dir/deploy/pi/$unit" "/etc/systemd/system/$unit"
+    if ! cmp -s "$dir/deploy/pi/$unit" "$PREFIX/etc/systemd/system/$unit"; then
+      install -m 644 "$dir/deploy/pi/$unit" "$PREFIX/etc/systemd/system/$unit"
       changed=0
     fi
   done
-  if ! cmp -s "$dir/deploy/pi/update.sh" /usr/local/sbin/homecommand-update; then
-    install -m 755 "$dir/deploy/pi/update.sh" /usr/local/sbin/homecommand-update
+  if ! cmp -s "$dir/deploy/pi/update.sh" "$PREFIX/usr/local/sbin/homecommand-update"; then
+    install -m 755 "$dir/deploy/pi/update.sh" "$PREFIX/usr/local/sbin/homecommand-update"
   fi
   return "$changed"
 }
@@ -137,14 +142,14 @@ function install_units {
 function install_status {
   # The status page from the release. Returns 0 if it changed.
   local dir="$1" changed=1
-  if ! cmp -s "$dir/deploy/pi/homecommand-status.service" /etc/systemd/system/homecommand-status.service; then
-    install -m 644 "$dir/deploy/pi/homecommand-status.service" /etc/systemd/system/
+  if ! cmp -s "$dir/deploy/pi/homecommand-status.service" "$PREFIX/etc/systemd/system/homecommand-status.service"; then
+    install -m 644 "$dir/deploy/pi/homecommand-status.service" "$PREFIX/etc/systemd/system/"
     "$SYSTEMCTL" daemon-reload
     changed=0
   fi
-  if ! cmp -s "$dir/deploy/pi/status/server.py" /usr/local/lib/homecommand/status.py; then
-    install -d /usr/local/lib/homecommand
-    install -m 644 "$dir/deploy/pi/status/server.py" /usr/local/lib/homecommand/status.py
+  if ! cmp -s "$dir/deploy/pi/status/server.py" "$PREFIX/usr/local/lib/homecommand/status.py"; then
+    install -d "$PREFIX/usr/local/lib/homecommand"
+    install -m 644 "$dir/deploy/pi/status/server.py" "$PREFIX/usr/local/lib/homecommand/status.py"
     changed=0
   fi
   return "$changed"
@@ -181,7 +186,7 @@ if [ -z "$TAG" ]; then
   TAG=$(latest_tag) || rc=$?
   if [ "$rc" -eq 1 ]; then
     log "No release found at github.com/$REPO"
-    progress release failed "no release on GitHub yet: push a v* tag"
+    progress release failed "no release on GitHub yet: push to main"
     exit 0
   elif [ "$rc" -ne 0 ]; then
     log "Can't reach github.com"
@@ -243,7 +248,7 @@ progress start working "$TAG"
 switch_to "$TAG"
 restart_services
 
-if wait_for 12 curl -fs "$HEALTH"; then
+if wait_for "$TRIES" curl -fs "$HEALTH"; then
   log "Now running $TAG"
   progress start ok "$TAG"
   if install_status "$DIR"; then

@@ -97,6 +97,13 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/pubspec.lock') }}
           restore-keys: gradle-
+      # What Gradle compiled (a few MB). Saved every time, so the next run
+      # compiles only what changed.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: compiled-${{ runner.os }}-${{ github.sha }}
+          restore-keys: compiled-${{ runner.os }}-
       - uses: actions/cache@v5
         with:
           path: ~/.pub-cache

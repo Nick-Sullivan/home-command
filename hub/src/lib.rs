@@ -11,6 +11,7 @@ pub mod meross;
 pub mod moves;
 pub mod pairing;
 pub mod relay;
+pub mod roborock;
 pub mod status;
 pub mod tls;
 pub mod vision;

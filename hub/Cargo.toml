@@ -5,11 +5,13 @@ edition = "2024"
 publish = false
 
 [dependencies]
+aes = "0.8"
 anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
 bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
+crc32fast = "1"
 digest_auth = "0.3"
 futures-util = "0.3"
 if-addrs = "0.15.0"

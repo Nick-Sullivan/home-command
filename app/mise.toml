@@ -32,17 +32,25 @@ depends = ["deps"]
 run = "flutter build apk --config-only --no-pub"
 
 # Against the hub's own relay code, which it builds with cargo. --rerun:
-# Gradle can't see when that code changed.
+# Gradle can't see when that code changed. -x: they don't use the Dart app.
+# --build-cache: CI starts with nothing compiled, and keeps this cache.
 [tasks.test-kotlin]
 description = "Run the Kotlin tests"
 depends = ["gradle-wrapper"]
 dir = "{{config_root}}/android"
-run = "./gradlew :app:testDebugUnitTest --rerun"
-run_windows = ".\\gradlew.bat :app:testDebugUnitTest --rerun"
+run = "./gradlew :app:testDebugUnitTest --rerun -x :app:compileFlutterBuildDebug --build-cache"
+run_windows = ".\\gradlew.bat :app:testDebugUnitTest --rerun -x :app:compileFlutterBuildDebug --build-cache"
+
+# What the Kotlin tests start with cargo. `check` builds it alongside Gradle, so
+# they don't have to wait for it.
+[tasks.relay-harness]
+hide = true
+dir = "{{config_root}}/.."
+run = "cargo build -q -p hub --example relay_harness"
 
 [tasks.check]
 description = "Everything that must pass before a push"
-depends = ["format", "analyze", "test", "test-kotlin"]
+depends = ["format", "analyze", "test", "relay-harness", "test-kotlin"]
 
 [tasks.build-dev]
 description = "Build the .dev app for local installs"

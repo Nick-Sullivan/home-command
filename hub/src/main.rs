@@ -20,6 +20,7 @@ use hub::events::EventBus;
 use hub::kasa::{self, KasaClient};
 use hub::meross::{self, MerossClient, Position};
 use hub::pairing::{self, HubCa, Pairing};
+use hub::roborock::RoborockClient;
 
 #[derive(Parser)]
 #[command(about = "home_command hub")]
@@ -58,6 +59,11 @@ enum Command {
     Kasa {
         #[command(subcommand)]
         command: KasaCommand,
+    },
+    /// Read a Roborock vacuum. `<vacuum>` is its name from hub.toml.
+    Roborock {
+        #[command(subcommand)]
+        command: RoborockCommand,
     },
     /// The garage door seen through its camera (`[[vision]]` in hub.toml).
     Vision {
@@ -153,6 +159,12 @@ enum VisionCommand {
 }
 
 #[derive(Subcommand)]
+enum RoborockCommand {
+    /// What it's doing, its battery, and any error. Only reads.
+    State { vacuum: String },
+}
+
+#[derive(Subcommand)]
 enum KasaCommand {
     /// Model, firmware and the name set in the Kasa app.
     Info { plug: String },
@@ -225,6 +237,7 @@ async fn main() -> Result<()> {
         Command::Dahua { command } => run_dahua(&config, command).await,
         Command::Meross { command } => run_meross(&config, command).await,
         Command::Kasa { command } => run_kasa(&config, command).await,
+        Command::Roborock { command } => run_roborock(&config, command).await,
         Command::Vision { command } => run_vision(&config, command).await,
         Command::Run => run_hub(&config, &cli.state).await,
         Command::Pair { name } => pair(&config, &cli.state, &name).await,
@@ -472,6 +485,14 @@ async fn watch_vision(config: &Config, door: &hub::config::VisionDoor) -> Result
             _ = tokio::signal::ctrl_c() => return Ok(()),
         }
     }
+}
+
+async fn run_roborock(config: &Config, command: RoborockCommand) -> Result<()> {
+    let RoborockCommand::State { vacuum } = command;
+    let vacuum = config.vacuum(&vacuum)?;
+    let status = RoborockClient::from_config(vacuum)?.status().await?;
+    println!("{}: {status}", vacuum.name);
+    Ok(())
 }
 
 async fn run_kasa(config: &Config, command: KasaCommand) -> Result<()> {

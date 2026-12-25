@@ -90,3 +90,13 @@ cargo hub kasa state driveway_lights  # on or off
 cargo hub kasa on driveway_lights     # CHANGES: switches it on, then reads it back
 cargo hub kasa off driveway_lights    # CHANGES: switches it off, then reads it back
 ```
+
+## Vacuum: Roborock
+
+`[[roborock]]`, with the 16-character local key that comes once from the
+Roborock account. Local protocol on TCP 58867. Read-only for now: the hub can't
+start, stop or change it.
+
+```sh
+cargo hub roborock state vacuum       # what it's doing, its battery, and any error
+```

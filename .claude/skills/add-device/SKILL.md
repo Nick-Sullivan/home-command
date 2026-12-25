@@ -126,3 +126,47 @@ and `192.168.1.x` for addresses. Real addresses live only in the gitignored
 - The key came once from the Meross cloud (sign in, `devList`, log out) and
   lives in hub.toml as `key`.
 - Safety rules in CLAUDE.md ("Garage door safety") override everything here.
+
+## Roborock (read-only, CLI only so far: `hub/src/roborock/`, `roborock.vacuum.a210`)
+
+Captures are in `hub/tests/fixtures/roborock/vacuum/`, and
+`hub/tests/support/fake_roborock.rs` replays them. **Read-only so far**:
+only hello, ping and `get_status` have been sent. The client has no way to
+send anything else, and the fake's `assert_only_reads` checks it. The user starts and stops
+cleans in the Roborock app.
+
+Seen on the real vacuum (2026-12-25, through one whole 51-minute clean):
+- **It broadcasts on UDP 58866 every 5 s**: `{"duid","ip"}`, AES-128-ECB with
+  a key that is public (`BROADCAST_TOKEN` in python-roborock). The first three
+  bytes are the protocol version. `1.0` works over the LAN; python-roborock
+  has only the cloud for `B01`.
+- TCP 58867, all big-endian: length (u32), then `1.0`, seq, random, timestamp
+  (u32 each), type (u16), payload length (u16), payload, CRC32 of everything
+  after the length prefix. Messages without a payload have no payload length,
+  and the vacuum's have no CRC either.
+- Payloads are AES-128-ECB, PKCS#7. The key is MD5(the message's timestamp as
+  8 hex digits reordered 5,6,3,7,1,2,0,4 + the local key + a fixed salt).
+- Types: hello 0 → 1, ping 2 → 3, request 4. A request is
+  `{"dps":{"101":"<JSON of id, method, params>"},"t":…}`.
+- **The answer to a request is not type 5.** That is an empty
+  acknowledgement; the answer follows as type 4, in `dps` `102`. Match it by
+  the `id` inside, since its `seq` is the vacuum's own.
+- One connection stayed up for 54 minutes with a ping every 10 s and a
+  `get_status` every 5 s. All 635 were answered, usually in 50 ms and at most
+  170 ms. **It pushed nothing by itself** over the LAN, so poll.
+- `state`: 8 charging (also when full, so use `battery` too), 18 cleaning
+  chosen rooms, 6 returning, 22 emptying the bin. `clean_percent` rose to 93,
+  then went to 0 when the clean ended, so it never says 100. `clean_time` (s)
+  and `clean_area` (mm²) keep the last clean's totals.
+- It goes 8 → 22 → 8 after docking: docked for 5 s, then emptying for 20 s.
+
+Only from python-roborock's source, not seen here: the other states (5
+cleaning, 10 paused, 12 error, 23 washing the mop, 26 going to wash it), the
+error codes, every command that changes something, the `L01` variant
+(AES-256-GCM) some models want, and that maps come only through the cloud.
+
+The local key is 16 characters and came once from the Roborock account
+(emailed code, home data, `local_key`). It lasts until the vacuum is set up
+again. It's `key` in hub.toml. What a wrong key does is not known: the fake
+assumes silence. Scrub the key, `duid`, IP,
+timestamps and `clean_area`.

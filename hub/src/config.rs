@@ -23,6 +23,9 @@ pub struct Config {
     /// Kasa smart plugs, each switching a light.
     #[serde(default)]
     pub kasa: Vec<KasaPlug>,
+    /// Roborock vacuums. Read-only for now.
+    #[serde(default)]
+    pub roborock: Vec<RoborockVacuum>,
     /// Garage doors watched through a camera. One for now, on the Meross
     /// door.
     #[serde(default)]
@@ -265,6 +268,48 @@ impl KasaPlug {
     }
 }
 
+/// A Roborock vacuum, over its local protocol.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoborockVacuum {
+    /// Short name, e.g. `vacuum`.
+    pub name: String,
+    pub host: String,
+    #[serde(default = "default_roborock_port")]
+    pub port: u16,
+    /// The local key: 16 characters, once from the Roborock account.
+    pub key: Option<String>,
+    /// Environment variable holding the local key, if `key` is unset.
+    #[serde(default = "default_roborock_key_env")]
+    pub key_env: String,
+}
+
+impl RoborockVacuum {
+    pub fn addr(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    pub fn resolve_key(&self) -> Result<String> {
+        let key = match &self.key {
+            Some(k) => k.clone(),
+            None => std::env::var(&self.key_env).with_context(|| {
+                format!(
+                    "{}: set the {} environment variable (or `key` in hub.toml)",
+                    self.name, self.key_env
+                )
+            })?,
+        };
+        if key.len() != 16 {
+            bail!(
+                "{}: the key has {} characters, not 16",
+                self.name,
+                key.len()
+            );
+        }
+        Ok(key)
+    }
+}
+
 /// A garage door watched through a camera: where the door is in that
 /// camera's picture, in substream pixels (352x288). Measured in
 /// `vision-lab/` (see its README).
@@ -341,6 +386,14 @@ fn default_kasa_port() -> u16 {
     9999
 }
 
+fn default_roborock_port() -> u16 {
+    58867
+}
+
+fn default_roborock_key_env() -> String {
+    "ROBOROCK_KEY".into()
+}
+
 fn default_key_env() -> String {
     "MEROSS_KEY".into()
 }
@@ -401,6 +454,14 @@ impl Config {
         for plug in &config.kasa {
             if !names.insert(plug.name.as_str()) {
                 bail!("name {:?} is used twice", plug.name);
+            }
+        }
+        for vacuum in &config.roborock {
+            if !names.insert(vacuum.name.as_str()) {
+                bail!("name {:?} is used twice", vacuum.name);
+            }
+            if vacuum.key.is_some() {
+                vacuum.resolve_key()?;
             }
         }
         if config.meross.len() > 1 {
@@ -474,6 +535,15 @@ impl Config {
         }
         let known: Vec<_> = self.kasa.iter().map(|p| &p.name).collect();
         bail!("no plug named {name:?}; configured: {known:?}")
+    }
+
+    /// The Roborock vacuum with this name.
+    pub fn vacuum(&self, name: &str) -> Result<&RoborockVacuum> {
+        if let Some(vacuum) = self.roborock.iter().find(|v| v.name == name) {
+            return Ok(vacuum);
+        }
+        let known: Vec<_> = self.roborock.iter().map(|v| &v.name).collect();
+        bail!("no vacuum named {name:?}; configured: {known:?}")
     }
 
     /// Resolves a device name or a camera name.
@@ -665,6 +735,26 @@ mod tests {
 
         let clash = format!("{NVR}\n[[kasa]]\nname = 'garage'\nhost = 'h'");
         let err = format!("{:#}", Config::parse(&clash).unwrap_err());
+        assert!(err.contains("used twice"), "{err}");
+    }
+
+    #[test]
+    fn roborock_defaults_key_length_and_unique_names() {
+        let vacuum = |name: &str, key: &str| {
+            Config::parse(&format!(
+                "{NVR}\n[[roborock]]\nname = '{name}'\nhost = '192.168.1.150'\nkey = '{key}'"
+            ))
+        };
+        let config = vacuum("vacuum", "0123456789abcdef").unwrap();
+        let v = config.vacuum("vacuum").unwrap();
+        assert_eq!(v.addr(), "192.168.1.150:58867");
+        assert_eq!(v.key_env, "ROBOROCK_KEY");
+        assert_eq!(v.resolve_key().unwrap(), "0123456789abcdef");
+        assert!(config.vacuum("mop").is_err());
+
+        let err = format!("{:#}", vacuum("vacuum", "short").unwrap_err());
+        assert!(err.contains("5 characters, not 16"), "{err}");
+        let err = format!("{:#}", vacuum("garage", "0123456789abcdef").unwrap_err());
         assert!(err.contains("used twice"), "{err}");
     }
 

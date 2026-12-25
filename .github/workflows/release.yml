@@ -1,13 +1,21 @@
-# Every push to main is checked, built, and released if something the Pi runs
-# has changed: the Pi installs the newest release within about a minute (see
-# deploy/README.md). If the app has changed, it then goes to Google Play's
-# internal testing track; promote it to production in Play, so it's the same
-# build that was tested. Roll back by reverting the commit on main.
+# Every push to main:
+#
+#             ┌→ hub: check, build ┐
+#     plan ───┤                    ├──→ release: hub to the Pi, then app to Play
+#             └→ app: check, build ┘
+#
+# Only what has changed is built and released. The Pi installs the newest hub
+# release within about a minute (see deploy/README.md). The app goes to Google
+# Play's internal testing track; promote it to production in Play, so it's the
+# same build that was tested. Roll back by reverting the commit on main.
 #
 # Versions are automatic: v<UTC date>.<run number>, and the same without the
 # "v" for the app. Run numbers belong to this workflow FILE, and renaming it
 # resets them, so don't: Play refuses a version code that isn't higher than the
 # last.
+#
+# Actions that aren't GitHub's own are pinned to a commit, so nobody else can
+# change what runs here.
 name: release
 
 on:
@@ -15,7 +23,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 # One at a time, and never stopped partway. A newer push replaces one that's
 # still waiting, and releases its changes too.
@@ -34,6 +42,7 @@ jobs:
         with:
           fetch-depth: 0   # with the tags, to find the last release
       - id: plan
+        name: What has changed
         run: |
           hub=$(bash deploy/changed-since-release.sh hub)
           app=$(bash deploy/changed-since-release.sh app)
@@ -47,8 +56,9 @@ jobs:
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
           echo "version=v$(date -u +%Y.%m.%d).$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT"
 
-  check-hub:
-    runs-on: ubuntu-24.04-arm
+  hub:
+    needs: plan
+    runs-on: ubuntu-24.04-arm   # like the Pi
     steps:
       - uses: actions/checkout@v6
       - name: Rust toolchain (from rust-toolchain.toml)
@@ -60,85 +70,22 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
           rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3
       # The tools in mise.toml.
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c   # v4.3.0
         with:
           version: 2026.3.17
-      - run: mise run check-hub
 
-  check-app:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/flutter
-      # The Kotlin tests build the hub's relay code.
-      - uses: Swatinem/rust-cache@v2
-      - run: mise -C app run check
+      - name: Check
+        run: mise run check-hub
 
-  # Alongside the checks too; deploy-app waits for them.
-  build-app:
-    needs: plan
-    if: needs.plan.outputs.app == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/flutter
-      - name: Restore upload keystore
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          # Without them Gradle would sign with the debug key.
-          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            [ -n "${!name}" ] || { echo "::error::the secret for $name isn't set"; exit 1; }
-          done
-          echo "$KEYSTORE" | base64 -d > app/android/upload-keystore.jks
-          cat > app/android/key.properties <<EOF
-          storeFile=upload-keystore.jks
-          storePassword=$STORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASSWORD
-          EOF
-      - name: Build signed app bundle
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          mise -C app run build-release \
-            --build-name="${VERSION#v}" \
-            --build-number="$((1000 + GITHUB_RUN_NUMBER))"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: app
-          path: app/build/app/outputs/bundle/release/app-release.aab
-          retention-days: 1
-
-  # Alongside the checks rather than after them; publish waits for all.
-  build:
-    needs: plan
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v6
-      - name: Rust toolchain (from rust-toolchain.toml)
-        run: |
-          if ! command -v rustup >/dev/null; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-              | sh -s -- -y --profile minimal --default-toolchain none
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: jdx/mise-action@v4
-        with:
-          version: 2026.3.17
       - name: Build
+        if: needs.plan.outputs.hub == 'true'
         env:
           HUB_VERSION: ${{ needs.plan.outputs.version }}   # shown on the status page
         run: mise run build-hub
       - name: Package
+        if: needs.plan.outputs.hub == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
@@ -155,56 +102,149 @@ jobs:
           tar -czf dist/homecommand-aarch64.tar.gz -C "$pkg" .
           (cd dist && sha256sum homecommand-aarch64.tar.gz > homecommand-aarch64.tar.gz.sha256)
           file "$pkg/hub"
-      - if: needs.plan.outputs.hub == 'true'
-        uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v6
+        if: needs.plan.outputs.hub == 'true'
         with:
-          name: release
+          name: hub
           path: dist/homecommand-aarch64.tar.gz*
           retention-days: 1
 
-  publish:
-    if: needs.plan.outputs.hub == 'true'
-    needs: [plan, check-hub, check-app, build]
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: release
-          path: dist
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          # --latest: it's what the Pi looks for.
-          gh release create "$VERSION" \
-            dist/homecommand-aarch64.tar.gz dist/homecommand-aarch64.tar.gz.sha256 \
-            --target "$GITHUB_SHA" --latest --title "$VERSION" --generate-notes
-
-  # After the hub, so the app never needs an API the hub's release lacks.
-  # publish is skipped when only the app has changed; that's not a failure.
-  deploy-app:
-    if: ${{ !cancelled() && !failure() && needs.plan.outputs.app == 'true' }}
-    needs: [plan, check-hub, check-app, build, build-app, publish]
+  app:
+    needs: plan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@v6
+      # Flutter and Java, at the versions in app/mise.toml. mise would download
+      # Flutter's 1.4 GB package for every platform, so give it a plain checkout
+      # instead: Flutter then fetches only the parts it uses, and they're cached.
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c   # v4.3.0
+        with:
+          version: 2026.3.17
+          working_directory: app
+          install: false
+          cache: false
+          env: false
+      - id: flutter
+        name: Flutter's version
+        run: echo "version=$(sed -nE 's/^flutter = "(.*)"/\1/p' app/mise.toml)" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: ~/flutter
+          key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}
+      - name: Install Flutter and Java
+        env:
+          VERSION: ${{ steps.flutter.outputs.version }}
+        run: |
+          if [ ! -x ~/flutter/bin/flutter ]; then
+            git clone -q --depth 1 --branch "$VERSION" https://github.com/flutter/flutter.git ~/flutter
+          fi
+          mise -C app link "flutter@$VERSION" ~/flutter
+          mise -C app install
+      # The Kotlin tests build the hub's relay code.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-app-${{ hashFiles('app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/pubspec.lock') }}
+          restore-keys: gradle-
+      # What Gradle compiled (a few MB). Saved every time, so the next run
+      # compiles only what changed.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: compiled-${{ runner.os }}-${{ github.sha }}
+          restore-keys: compiled-${{ runner.os }}-
+      - uses: actions/cache@v5
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ hashFiles('app/pubspec.lock') }}
+
+      - name: Check
+        run: mise -C app run check
+
+      - name: Restore upload keystore
+        if: needs.plan.outputs.app == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          HAS_PLAY_LOGIN: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: |
+          # The upload action would only say "Unknown error".
+          [ "$HAS_PLAY_LOGIN" = true ] || { echo "::error::the secret PLAY_SERVICE_ACCOUNT_JSON isn't set"; exit 1; }
+          # Without them Gradle would sign with the debug key.
+          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::the secret for $name isn't set"; exit 1; }
+          done
+          echo "$KEYSTORE" | base64 -d > app/android/upload-keystore.jks
+          cat > app/android/key.properties <<END
+          storeFile=upload-keystore.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          END
+      - name: Build
+        if: needs.plan.outputs.app == 'true'
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          mise -C app run build-release \
+            --build-name="${VERSION#v}" \
+            --build-number="$((1000 + GITHUB_RUN_NUMBER))"
+      - uses: actions/upload-artifact@v6
+        if: needs.plan.outputs.app == 'true'
         with:
           name: app
-      - name: Upload to Google Play
-        uses: r0adkll/upload-google-play@v1
+          path: app/build/app/outputs/bundle/release/app-release.aab
+          retention-days: 1
+
+  # The hub first, so the app never needs an API the hub's release lacks.
+  release:
+    needs: [plan, hub, app]
+    if: needs.plan.outputs.hub == 'true' || needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the only job that can publish
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v7
+        if: needs.plan.outputs.hub == 'true'
+        with:
+          name: hub
+          path: dist/hub
+      - name: Release the hub
+        if: needs.plan.outputs.hub == 'true'
+        run: |
+          # Already there if this job is run again after the app's upload failed.
+          if gh release view "$VERSION" >/dev/null 2>&1; then exit 0; fi
+          # --latest: it's what the Pi looks for.
+          gh release create "$VERSION" \
+            dist/hub/homecommand-aarch64.tar.gz dist/hub/homecommand-aarch64.tar.gz.sha256 \
+            --target "$GITHUB_SHA" --latest --title "$VERSION" --generate-notes
+
+      - uses: actions/download-artifact@v7
+        if: needs.plan.outputs.app == 'true'
+        with:
+          name: app
+          path: dist/app
+      - name: Upload the app to Google Play
+        if: needs.plan.outputs.app == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5   # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.nicksullivan.home_command
-          releaseFiles: app-release.aab
+          releaseFiles: dist/app/app-release.aab
           tracks: internal
           status: completed
       # What deploy/changed-since-release.sh compares the app with next time.
-      - name: Tag it
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.plan.outputs.version }}
+      - name: Tag the app's version
+        if: needs.plan.outputs.app == 'true'
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" --silent \
+          gh api "repos/$GH_REPO/git/refs" --silent \
             -f ref="refs/tags/app-$VERSION" -f sha="$GITHUB_SHA"

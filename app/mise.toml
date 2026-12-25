@@ -52,6 +52,11 @@ run = "cargo build -q -p hub --example relay_harness"
 description = "Everything that must pass before a push"
 depends = ["format", "analyze", "test", "relay-harness", "test-kotlin"]
 
+# CI adds --build-name and --build-number; never set them by hand.
+[tasks.build-release]
+description = "Build the app bundle for Google Play"
+run = "flutter build appbundle --release"
+
 [tasks.build-dev]
 description = "Build the .dev app for local installs"
 run = "flutter build apk --debug"

@@ -81,5 +81,5 @@ door.
   restarts: switch it on again and reconnect (step 1.2).
 - The connection drops when the phone sleeps for a while; `adb connect`
   again.
-- Tagging a hub release doesn't update the app: releases carry only the
-  hub. The phone gets new app code only this way.
+- This never updates the Play copy. Pushing to main does, through Google
+  Play's internal testing track (`.github/workflows/release.yml`).

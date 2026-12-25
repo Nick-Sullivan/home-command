@@ -1,0 +1,55 @@
+name: Flutter
+description: Flutter and Java at the versions in app/mise.toml, with cached downloads and compiled code
+runs:
+  using: composite
+  steps:
+    # mise would download Flutter's 1.4 GB package for every platform, so give
+    # it a plain checkout instead: Flutter then fetches only the parts it uses,
+    # and they're cached.
+    - uses: jdx/mise-action@v4
+      with:
+        version: 2026.3.17
+        working_directory: app
+        install: false
+        cache: false
+        env: false
+    - id: flutter
+      shell: bash
+      run: echo "version=$(sed -nE 's/^flutter = "(.*)"/\1/p' app/mise.toml)" | tee -a "$GITHUB_OUTPUT"
+    - uses: actions/cache@v5
+      with:
+        path: ~/flutter
+        key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}
+    - name: Install Flutter and Java
+      shell: bash
+      env:
+        VERSION: ${{ steps.flutter.outputs.version }}
+      run: |
+        if [ ! -x ~/flutter/bin/flutter ]; then
+          git clone -q --depth 1 --branch "$VERSION" https://github.com/flutter/flutter.git ~/flutter
+        fi
+        mise -C app link "flutter@$VERSION" ~/flutter
+        mise -C app install
+    # Per job: the tests and the Play build need different downloads.
+    - uses: actions/cache@v5
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ github.job }}-${{ hashFiles('app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties', 'app/pubspec.lock') }}
+        restore-keys: |
+          gradle-${{ github.job }}-
+          gradle-
+    # What Gradle compiled (a few MB). Saved every time, so the next run
+    # compiles only what changed.
+    - uses: actions/cache@v5
+      with:
+        path: ~/.gradle/caches/build-cache-1
+        key: compiled-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+        restore-keys: |
+          compiled-${{ runner.os }}-${{ github.job }}-
+          compiled-${{ runner.os }}-
+    - uses: actions/cache@v5
+      with:
+        path: ~/.pub-cache
+        key: pub-${{ hashFiles('app/pubspec.lock') }}

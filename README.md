@@ -41,7 +41,8 @@ The pieces:
   the app's encrypted connection to the hub when you're away from home. It
   can't read it.
 - **Releases**: pushing to main makes GitHub check, build and release the hub.
-  The Pi installs it by itself and goes back if it doesn't start.
+  The Pi installs it by itself and goes back if it doesn't start. A changed app
+  goes to Google Play's internal testing track.
 - **`config/hub.toml`** describes the home: its devices, their addresses and
   passwords. Git has only an encrypted copy, `config/hub.toml.age`.
 

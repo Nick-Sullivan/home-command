@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod status;
+pub mod watch;
 
 pub use client::{RoborockClient, RoborockError};
 pub use status::Status;

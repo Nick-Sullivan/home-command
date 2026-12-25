@@ -94,6 +94,8 @@ fn a_status_is_an_empty_acknowledgement_then_the_answer() {
 #[test]
 fn what_each_recorded_state_says() {
     assert_eq!(status("docked").to_string(), "docked, battery 100%");
+    let words = STATES.map(|s| status(s).word());
+    assert_eq!(words, ["docked", "cleaning", "returning", "emptying_bin"]);
     let cleaning = status("cleaning");
     assert!(cleaning.cleaning && cleaning.state == 18);
     let done = cleaning.progress.unwrap();
@@ -121,6 +123,7 @@ fn on_the_dock_but_not_full_is_charging() {
     result[0]["battery"] = json!(75);
     let status = parse_status(&result).unwrap();
     assert_eq!(status.to_string(), "charging, battery 75%");
+    assert_eq!(status.word(), "charging");
 }
 
 #[test]
@@ -135,6 +138,14 @@ fn errors_and_unseen_states_show_their_numbers() {
     );
     assert_eq!(state_name(10), "paused (state 10)");
     assert_eq!(state_name(7777), "state 7777");
+    for (code, word) in [
+        (10, "paused"),
+        (23, "washing_the_mop"),
+        (7777, "state_7777"),
+    ] {
+        result[0]["state"] = json!(code);
+        assert_eq!(parse_status(&result).unwrap().word(), word);
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@ import '../cameras/camera_list.dart';
 import '../garage/garage_door_screen.dart';
 import '../hub/hub.dart';
 import '../lights/lights_screen.dart';
+import '../vacuum/vacuum_screen.dart';
 import '../video/stream_player.dart';
 import 'launch_shortcuts.dart';
 
@@ -65,8 +66,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       HomeShortcut.lights => LightsScreen(hub: hub, playerFor: playerFor),
     };
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+    _push(screen);
   }
+
+  void _push(Widget screen) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => screen));
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +109,12 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: Icons.lightbulb_outline,
             label: 'Lights',
             onTap: () => _open(HomeShortcut.lights),
+          ),
+          _Tile(
+            key: const ValueKey(('home', 'vacuum')),
+            icon: Icons.cleaning_services_outlined,
+            label: 'Vacuum',
+            onTap: () => _push(VacuumScreen(hub: widget.hub)),
           ),
         ],
       ),

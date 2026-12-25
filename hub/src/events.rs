@@ -38,6 +38,10 @@ pub enum HubEvent {
     /// A light was seen on or off (on change only, whoever switched it).
     #[serde(rename = "light.state")]
     Light { light: String, on: bool },
+    /// What a vacuum is doing, as [`crate::roborock::Status::word`] says it
+    /// (on change only).
+    #[serde(rename = "vacuum.state")]
+    Vacuum { vacuum: String, state: String },
 }
 
 impl HubEvent {

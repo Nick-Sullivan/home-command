@@ -23,7 +23,7 @@ pub struct Config {
     /// Kasa smart plugs, each switching a light.
     #[serde(default)]
     pub kasa: Vec<KasaPlug>,
-    /// Roborock vacuums. Read-only for now.
+    /// Roborock vacuums, read-only. One for now (the API serves one).
     #[serde(default)]
     pub roborock: Vec<RoborockVacuum>,
     /// Garage doors watched through a camera. One for now, on the Meross
@@ -467,6 +467,9 @@ impl Config {
         if config.meross.len() > 1 {
             bail!("only one [[meross]] garage door is supported for now");
         }
+        if config.roborock.len() > 1 {
+            bail!("only one [[roborock]] vacuum is supported for now");
+        }
         let cameras = config.camera_names();
         let linked = config
             .meross
@@ -756,6 +759,10 @@ mod tests {
         assert!(err.contains("5 characters, not 16"), "{err}");
         let err = format!("{:#}", vacuum("garage", "0123456789abcdef").unwrap_err());
         assert!(err.contains("used twice"), "{err}");
+
+        let two = "[[roborock]]\nname='a'\nhost='h'\n[[roborock]]\nname='b'\nhost='h'";
+        let err = format!("{:#}", Config::parse(two).unwrap_err());
+        assert!(err.contains("only one"), "{err}");
     }
 
     #[test]

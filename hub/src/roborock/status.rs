@@ -96,6 +96,24 @@ pub fn state_name(code: i64) -> String {
     }
 }
 
+impl Status {
+    /// What it's doing as one word for the API and events: `docked`,
+    /// `cleaning`, `washing_the_mop`, or `state_77` for an unknown one. The
+    /// app shows it as it is, so a new one needs no change there.
+    pub fn word(&self) -> String {
+        match self.state {
+            6 => "returning".into(),
+            // It keeps saying "charging" on the dock when full.
+            8 if self.battery >= 100 => "docked".into(),
+            22 => "emptying_bin".into(),
+            code => match seen_state(code).or(unseen_state(code)) {
+                Some(name) => name.replace(' ', "_"),
+                None => format!("state_{code}"),
+            },
+        }
+    }
+}
+
 impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // It keeps saying "charging" on the dock when full.

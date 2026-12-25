@@ -312,6 +312,97 @@ class Light {
       'Light($name, on: $on, online: $online, camera: $camera)';
 }
 
+/// The robot vacuum, as the hub last saw it.
+class Vacuum {
+  const Vacuum({
+    required this.name,
+    required this.online,
+    this.state,
+    this.battery,
+    this.progress,
+    this.cleanAreaM2,
+    this.cleanSeconds,
+    this.error,
+    this.dockError,
+  });
+
+  final String name;
+
+  /// Whether the hub can reach the vacuum right now.
+  final bool online;
+
+  /// The hub's word for what it's doing, e.g. `emptying_bin`; `null` until
+  /// the hub has read it.
+  final String? state;
+
+  /// Percent.
+  final int? battery;
+
+  /// Percent of the clean done; like the area and time, only while cleaning.
+  final int? progress;
+  final int? cleanAreaM2;
+  final int? cleanSeconds;
+
+  /// The vacuum's own error number, while it has one.
+  final int? error;
+
+  /// The same for its dock.
+  final int? dockError;
+
+  static Vacuum? fromJson(Object? json) {
+    int? number(Object? value) => value is int ? value : null;
+    if (json case {'name': String name, 'online': bool online}) {
+      return Vacuum(
+        name: name,
+        online: online,
+        state: switch (json['state']) {
+          final String state => state,
+          _ => null,
+        },
+        battery: number(json['battery']),
+        progress: number(json['progress']),
+        cleanAreaM2: number(json['clean_area_m2']),
+        cleanSeconds: number(json['clean_seconds']),
+        error: number(json['error']),
+        dockError: number(json['dock_error']),
+      );
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is Vacuum &&
+      other.name == name &&
+      other.online == online &&
+      other.state == state &&
+      other.battery == battery &&
+      other.progress == progress &&
+      other.cleanAreaM2 == cleanAreaM2 &&
+      other.cleanSeconds == cleanSeconds &&
+      other.error == error &&
+      other.dockError == dockError;
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    online,
+    state,
+    battery,
+    progress,
+    cleanAreaM2,
+    cleanSeconds,
+    error,
+    dockError,
+  );
+
+  @override
+  String toString() =>
+      'Vacuum($name, $state, online: $online, battery: $battery, '
+      'progress: $progress, cleanAreaM2: $cleanAreaM2, '
+      'cleanSeconds: $cleanSeconds, error: $error, dockError: $dockError)';
+}
+
 /// One side of a WebRTC handshake.
 typedef SessionDescription = ({String type, String sdp});
 
@@ -361,4 +452,7 @@ abstract interface class Hub {
   /// Switches the light called [name] on or off. Completes once the plug
   /// reads back switched; throws if it doesn't.
   Future<Light> switchLight(String name, {required bool on});
+
+  /// The vacuum as last seen.
+  Future<Vacuum> vacuum();
 }

@@ -127,10 +127,11 @@ and `192.168.1.x` for addresses. Real addresses live only in the gitignored
   lives in hub.toml as `key`.
 - Safety rules in CLAUDE.md ("Garage door safety") override everything here.
 
-## Roborock (read-only, CLI only so far: `hub/src/roborock/`, `roborock.vacuum.a210`)
+## Roborock (read-only: `hub/src/roborock/`, `roborock.vacuum.a210`)
 
 Captures are in `hub/tests/fixtures/roborock/vacuum/`, and
-`hub/tests/support/fake_roborock.rs` replays them. **Read-only so far**:
+`hub/tests/support/fake_roborock.rs` replays them (on its own, for the app:
+`hub/examples/fake_roborock.rs`). **Read-only so far**:
 only hello, ping and `get_status` have been sent. The client has no way to
 send anything else, and the fake's `assert_only_reads` checks it. The user starts and stops
 cleans in the Roborock app.

@@ -95,7 +95,8 @@ cargo hub kasa off driveway_lights    # CHANGES: switches it off, then reads it 
 
 `[[roborock]]`, with the 16-character local key that comes once from the
 Roborock account. Local protocol on TCP 58867. Read-only for now: the hub can't
-start, stop or change it.
+start, stop or change it. One vacuum at most. The app shows it on its Vacuum
+screen (`GET /api/vacuum`, read from the vacuum every 10 seconds).
 
 ```sh
 cargo hub roborock state vacuum       # what it's doing, its battery, and any error

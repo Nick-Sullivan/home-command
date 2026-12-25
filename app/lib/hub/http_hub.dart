@@ -161,6 +161,13 @@ class HttpHub implements Hub {
   }
 
   @override
+  Future<Vacuum> vacuum() async {
+    final body = await _send(() => _client.get(_uri('/api/vacuum')));
+    return Vacuum.fromJson(body) ??
+        (throw const HubException('The hub sent a bad reply.'));
+  }
+
+  @override
   Future<List<Light>> lights() async {
     final body = await _send(() => _client.get(_uri('/api/lights')));
     if (body is! List) throw const HubException('The hub sent a bad reply.');

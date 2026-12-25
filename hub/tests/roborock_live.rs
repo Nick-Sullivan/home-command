@@ -1,4 +1,4 @@
-//! The Roborock client against the fake vacuum
+//! The Roborock client and watcher against the fake vacuum
 //! (`support/fake_roborock.rs`).
 //!
 //! Checked on the real vacuum: hello, the empty acknowledgement before the
@@ -8,9 +8,12 @@
 #[path = "support/fake_roborock.rs"]
 mod fake_roborock;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use fake_roborock::{Behaviour, KEY, nowhere, start};
+use hub::events::{EventBus, HubEvent};
+use hub::roborock::watch::{VacuumStatus, WatchOptions, watch};
 use hub::roborock::{RoborockClient, RoborockError};
 
 fn client(addr: &str) -> RoborockClient {
@@ -88,4 +91,56 @@ async fn a_wrong_key_is_named_as_the_likely_cause() {
         .unwrap_err();
     assert!(matches!(err, RoborockError::NoStatus(_)), "{err}");
     assert!(err.to_string().contains("key right"), "{err}");
+}
+
+#[tokio::test]
+async fn watcher_reports_changes_then_offline_then_back() {
+    let fake = start("docked").await;
+    let bus = EventBus::new();
+    let mut rx = bus.subscribe();
+    let status = Arc::new(tokio::sync::watch::Sender::new(VacuumStatus::default()));
+    tokio::spawn(watch(
+        "vacuum".into(),
+        hasty(&fake.addr, KEY),
+        bus.clone(),
+        status.clone(),
+        WatchOptions {
+            poll_every: Duration::from_millis(30),
+            failures: 2,
+        },
+    ));
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("an event")
+            .unwrap()
+    };
+    let online = || HubEvent::DeviceOnline {
+        device: "vacuum".into(),
+    };
+    let state = |state: &str| HubEvent::Vacuum {
+        vacuum: "vacuum".into(),
+        state: state.into(),
+    };
+    assert_eq!(next().await, online());
+    assert_eq!(next().await, state("docked"));
+
+    // Started from the Roborock app.
+    *fake.doing.lock().unwrap() = "cleaning";
+    assert_eq!(next().await, state("cleaning"));
+
+    *fake.behaviour.lock().unwrap() = Behaviour::Silent;
+    assert!(matches!(next().await, HubEvent::DeviceOffline { .. }));
+    // What it was last doing is kept.
+    let seen = status
+        .subscribe()
+        .wait_for(|s| !s.online)
+        .await
+        .unwrap()
+        .clone();
+    assert_eq!(seen.last.unwrap().word(), "cleaning");
+
+    *fake.behaviour.lock().unwrap() = Behaviour::Normal;
+    assert_eq!(next().await, online());
+    fake.assert_only_reads();
 }

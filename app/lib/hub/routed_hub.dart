@@ -375,6 +375,9 @@ class RoutedHub implements Hub {
       : _once((h) => h.moveGarageDoor(to, press));
 
   @override
+  Future<Vacuum> vacuum() => _read((h) => h.vacuum());
+
+  @override
   Future<List<Light>> lights() => _read((h) => h.lights());
 
   @override

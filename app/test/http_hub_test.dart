@@ -434,6 +434,49 @@ void main() {
     );
   });
 
+  test('the vacuum is read; only what it knows is set', () async {
+    late Uri asked;
+    var reply = '';
+    final hub = HttpHub(
+      '192.168.1.10:8443',
+      pin: 'pin',
+      client: MockClient((req) async {
+        asked = req.url;
+        return http.Response(reply, 200);
+      }),
+    );
+
+    reply =
+        '{"name":"vacuum","online":true,"state":"cleaning","battery":87,'
+        '"progress":44,"clean_area_m2":26,"clean_seconds":1620,'
+        '"error":5,"dock_error":38}';
+    expect(
+      await hub.vacuum(),
+      const Vacuum(
+        name: 'vacuum',
+        online: true,
+        state: 'cleaning',
+        battery: 87,
+        progress: 44,
+        cleanAreaM2: 26,
+        cleanSeconds: 1620,
+        error: 5,
+        dockError: 38,
+      ),
+    );
+    expect(asked.path, '/api/vacuum');
+
+    // Before the hub has read it.
+    reply =
+        '{"name":"vacuum","online":false,"state":null,"battery":null,'
+        '"progress":null,"clean_area_m2":null,"clean_seconds":null,'
+        '"error":null,"dock_error":null}';
+    expect(await hub.vacuum(), const Vacuum(name: 'vacuum', online: false));
+
+    reply = '[]';
+    await expectLater(hub.vacuum(), throwsA(isA<HubException>()));
+  });
+
   test('switching posts {"on":...} to that light', () async {
     late http.Request sent;
     final hub = HttpHub(

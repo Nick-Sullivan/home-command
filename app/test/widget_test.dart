@@ -57,6 +57,22 @@ class _FakeHub implements Hub {
   Future<SessionDescription> answer(String camera, SessionDescription offer) =>
       throw UnimplementedError('the fake player never asks');
 
+  /// The vacuum as the hub reports it.
+  Vacuum robot = const Vacuum(
+    name: 'vacuum',
+    online: true,
+    state: 'docked',
+    battery: 100,
+  );
+
+  @override
+  Future<Vacuum> vacuum() async {
+    if (down) {
+      throw HubUnreachableException("Can't reach the hub at $address.");
+    }
+    return robot;
+  }
+
   /// The door as the hub reports it.
   GarageDoor door = const GarageDoor(
     name: 'garage_door',
@@ -397,35 +413,176 @@ void main() {
   group('home', () {
     const saved = {'hubAddress': '192.168.1.10:8080', 'hubPin': _pin};
 
-    testWidgets('has Cameras and Garage door side by side, then Lights', (
+    testWidgets(
+      'has Cameras and Garage door side by side, then Lights and Vacuum',
+      (tester) async {
+        await _pumpApp(tester, saved: saved);
+        expect(find.text('Home'), findsOneWidget);
+        for (final tile in ['cameras', 'garage-door', 'lights', 'vacuum']) {
+          expect(_homeTile(tile), findsOneWidget);
+        }
+        // Side by side, Cameras first.
+        expect(
+          tester.getCenter(_homeTile('cameras')).dx,
+          lessThan(tester.getCenter(_homeTile('garage-door')).dx),
+        );
+
+        InkWell inkIn(String tile) => tester.widget<InkWell>(
+          find.descendant(of: _homeTile(tile), matching: find.byType(InkWell)),
+        );
+        expect(inkIn('cameras').onTap, isNotNull);
+        expect(inkIn('garage-door').onTap, isNotNull);
+        expect(inkIn('lights').onTap, isNotNull);
+        expect(inkIn('vacuum').onTap, isNotNull);
+        // Lights starts the next row, under Cameras.
+        expect(
+          tester.getCenter(_homeTile('lights')).dx,
+          tester.getCenter(_homeTile('cameras')).dx,
+        );
+        expect(
+          tester.getCenter(_homeTile('lights')).dy,
+          greaterThan(tester.getCenter(_homeTile('cameras')).dy),
+        );
+        // Vacuum is beside it.
+        expect(
+          tester.getCenter(_homeTile('vacuum')),
+          Offset(
+            tester.getCenter(_homeTile('garage-door')).dx,
+            tester.getCenter(_homeTile('lights')).dy,
+          ),
+        );
+      },
+    );
+  });
+
+  group('vacuum', () {
+    const saved = {'hubAddress': '192.168.1.10:8080', 'hubPin': _pin};
+    String state(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const ValueKey(('vacuum', 'state'))))
+        .data!;
+
+    /// From Home into Vacuum, with the hub reporting [as].
+    Future<_FakeHub> openVacuum(
+      WidgetTester tester, {
+      Vacuum? as,
+      bool down = false,
+    }) async {
+      await _pumpApp(tester, saved: saved);
+      final hub = _hub('192.168.1.10:8080')..down = down;
+      if (as != null) hub.robot = as;
+      await tester.tap(_homeTile('vacuum'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      return hub;
+    }
+
+    /// Stops the polling, which would outlive the test.
+    Future<void> leave(WidgetTester tester) async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('docked: the state and the battery, nothing else', (
       tester,
     ) async {
-      await _pumpApp(tester, saved: saved);
-      expect(find.text('Home'), findsOneWidget);
-      for (final tile in ['cameras', 'garage-door', 'lights']) {
-        expect(_homeTile(tile), findsOneWidget);
-      }
-      // Side by side, Cameras first.
-      expect(
-        tester.getCenter(_homeTile('cameras')).dx,
-        lessThan(tester.getCenter(_homeTile('garage-door')).dx),
-      );
+      await openVacuum(tester);
+      expect(state(tester), 'Docked');
+      expect(find.text('Battery 100%'), findsOneWidget);
+      expect(find.textContaining('m²'), findsNothing);
+      expect(find.textContaining('rror'), findsNothing);
+      await leave(tester);
+    });
 
-      InkWell inkIn(String tile) => tester.widget<InkWell>(
-        find.descendant(of: _homeTile(tile), matching: find.byType(InkWell)),
+    testWidgets('cleaning: how far, the area and the time, kept up to date', (
+      tester,
+    ) async {
+      final hub = await openVacuum(
+        tester,
+        as: const Vacuum(
+          name: 'vacuum',
+          online: true,
+          state: 'cleaning',
+          battery: 87,
+          progress: 44,
+          cleanAreaM2: 26,
+          cleanSeconds: 1620,
+        ),
       );
-      expect(inkIn('cameras').onTap, isNotNull);
-      expect(inkIn('garage-door').onTap, isNotNull);
-      expect(inkIn('lights').onTap, isNotNull);
-      // Lights starts the next row, under Cameras.
-      expect(
-        tester.getCenter(_homeTile('lights')).dx,
-        tester.getCenter(_homeTile('cameras')).dx,
+      expect(state(tester), 'Cleaning · 44%');
+      expect(find.text('Battery 87%'), findsOneWidget);
+      expect(find.text('26 m² · 27 min'), findsOneWidget);
+
+      hub.robot = const Vacuum(
+        name: 'vacuum',
+        online: true,
+        state: 'emptying_bin',
+        battery: 60,
       );
-      expect(
-        tester.getCenter(_homeTile('lights')).dy,
-        greaterThan(tester.getCenter(_homeTile('cameras')).dy),
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(state(tester), 'Emptying bin');
+      expect(find.textContaining('m²'), findsNothing);
+      await leave(tester);
+    });
+
+    testWidgets('errors show their numbers', (tester) async {
+      await openVacuum(
+        tester,
+        as: const Vacuum(
+          name: 'vacuum',
+          online: true,
+          state: 'state_77',
+          battery: 50,
+          error: 5,
+          dockError: 38,
+        ),
       );
+      expect(state(tester), 'State 77');
+      expect(find.text('Error 5'), findsOneWidget);
+      expect(find.text('Dock error 38'), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('one the hub can\'t reach is not responding', (tester) async {
+      await openVacuum(
+        tester,
+        as: const Vacuum(
+          name: 'vacuum',
+          online: false,
+          state: 'cleaning',
+          battery: 87,
+          progress: 44,
+          cleanAreaM2: 26,
+          cleanSeconds: 1620,
+        ),
+      );
+      expect(state(tester), 'Not responding');
+      expect(find.textContaining('Battery'), findsNothing);
+      expect(find.textContaining('m²'), findsNothing);
+      await leave(tester);
+    });
+
+    testWidgets('losing the hub keeps the last state, under the error', (
+      tester,
+    ) async {
+      final hub = await openVacuum(tester);
+      hub.down = true;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.byKey(const ValueKey(('vacuum', 'error'))), findsOneWidget);
+      expect(state(tester), 'Docked');
+      await leave(tester);
+    });
+
+    testWidgets('no hub at first: the error, and Retry', (tester) async {
+      final hub = await openVacuum(tester, down: true);
+      expect(find.textContaining("Can't reach the hub"), findsOneWidget);
+      hub.down = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+      expect(state(tester), 'Docked');
+      await leave(tester);
     });
   });
 

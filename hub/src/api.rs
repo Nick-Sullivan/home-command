@@ -49,6 +49,13 @@
 //! - `POST /api/lights/{name}` with `{"on": true|false}` → that light, once
 //!   the plug reads back switched. 404 for an unknown light, 502 if the plug
 //!   is unreachable or didn't switch.
+//! - `GET  /api/vacuum`               → `{"name": "vacuum", "online": true, "state": "cleaning", "battery": 87, "progress": 44, "clean_area_m2": 26, "clean_seconds": 1620, "error": null, "dock_error": null}`
+//!   (`state` is a word to show as it is, see
+//!   [`crate::roborock::Status::word`]; it and `battery`, in percent, are
+//!   null until the vacuum has been read. `progress` (percent),
+//!   `clean_area_m2` and `clean_seconds` are this clean's, null when it isn't
+//!   cleaning. `error` and `dock_error` are Roborock's numbers, or null.)
+//!   404 if no vacuum is configured. Read-only: there's no `POST`.
 //! - `GET  /api/status`               → everything the Pi's status page
 //!   shows about the hub: version, uptime, each device's reachability, each
 //!   camera's video, the door and the lights. See [`StatusView`].
@@ -77,6 +84,7 @@ use crate::meross::door::{self, Begun, OperateError, OperateOptions};
 use crate::meross::watch::DoorStatus;
 use crate::moves::{Failure, MoveView, Moves, Refused, Step};
 use crate::pairing::{PairError, PairRequest, Pairing};
+use crate::roborock::watch::VacuumStatus;
 use crate::status::{DeviceBoard, Reachability, VERSION};
 use crate::tls::{Peer, TlsListener};
 use crate::vision::watch::VisionStatus;
@@ -95,6 +103,7 @@ struct Inner {
     garage_door: Option<GarageDoor>,
     /// In the order the app shows them.
     lights: Vec<Light>,
+    vacuum: Option<Vacuum>,
     status: StatusSource,
     hub: HubInfo,
 }
@@ -151,6 +160,13 @@ pub struct Light {
     pub status: Arc<watch::Sender<LightStatus>>,
 }
 
+/// The vacuum, as the API shows it.
+pub struct Vacuum {
+    pub name: String,
+    /// Shared with the vacuum's watcher, which keeps it current.
+    pub status: Arc<watch::Sender<VacuumStatus>>,
+}
+
 /// The garage door, as the API drives it.
 pub struct GarageDoor {
     pub name: String,
@@ -183,6 +199,7 @@ impl ApiState {
                 http,
                 garage_door: None,
                 lights: Vec::new(),
+                vacuum: None,
                 status: StatusSource::default(),
                 hub: HubInfo::default(),
             }),
@@ -211,6 +228,13 @@ impl ApiState {
         self
     }
 
+    pub fn with_vacuum(mut self, vacuum: Vacuum) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("set up before the state is shared")
+            .vacuum = Some(vacuum);
+        self
+    }
+
     pub fn with_garage_door(mut self, door: GarageDoor) -> Self {
         Arc::get_mut(&mut self.inner)
             .expect("set up before the state is shared")
@@ -230,6 +254,7 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/api/lights", get(lights))
         .route("/api/lights/{name}", post(switch_light))
+        .route("/api/vacuum", get(vacuum))
         .route("/api/status", get(status))
         .route("/api/hub", get(hub_info))
         .with_state(state)
@@ -303,6 +328,46 @@ fn light_view(light: &Light) -> LightView {
         online: status.online,
         camera: light.camera.clone(),
     }
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VacuumView {
+    pub name: String,
+    /// Whether the hub can reach the vacuum right now.
+    pub online: bool,
+    /// Null until the vacuum has been read.
+    pub state: Option<String>,
+    pub battery: Option<i64>,
+    pub progress: Option<i64>,
+    pub clean_area_m2: Option<i64>,
+    pub clean_seconds: Option<i64>,
+    pub error: Option<i64>,
+    pub dock_error: Option<i64>,
+}
+
+async fn vacuum(State(state): State<ApiState>) -> Response {
+    let Some(vacuum) = &state.inner.vacuum else {
+        return error(StatusCode::NOT_FOUND, "no vacuum is configured");
+    };
+    let VacuumStatus { online, last } = vacuum.status.borrow().clone();
+    let last = last.as_ref();
+    // Between cleans the vacuum still reports the last one's.
+    let clean = last.filter(|s| s.cleaning);
+    let fault = |code: i64| (code != 0).then_some(code);
+    Json(VacuumView {
+        name: vacuum.name.clone(),
+        online,
+        state: last.map(|s| s.word()),
+        battery: last.map(|s| s.battery),
+        progress: clean.and_then(|s| s.progress),
+        clean_area_m2: clean
+            .and_then(|s| s.clean_area)
+            .map(|mm2| (mm2 + 500_000) / 1_000_000),
+        clean_seconds: clean.and_then(|s| s.clean_seconds),
+        error: last.and_then(|s| fault(s.error)),
+        dock_error: last.and_then(|s| fault(s.dock_error)),
+    })
+    .into_response()
 }
 
 async fn lights(State(state): State<ApiState>) -> Json<Vec<LightView>> {

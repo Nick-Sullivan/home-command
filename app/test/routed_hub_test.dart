@@ -63,6 +63,10 @@ class _Network {
       '[{"name":"driveway_lights","on":true,"online":true}]',
       200,
     ),
+    '/api/vacuum' => http.Response(
+      '{"name":"vacuum","online":true,"state":"docked","battery":100}',
+      200,
+    ),
     '/api/garage-door' when req.method == 'POST' && refusal != null =>
       http.Response('{"error":"$refusal"}', 409),
     '/api/garage-door' => http.Response(
@@ -171,6 +175,15 @@ void main() {
       pin: 'pin',
     ));
     expect(net.requests.last, '$_relayPort GET /api/garage-door');
+  });
+
+  test('the vacuum is read by home or the relay', () async {
+    for (final (homeUp, at) in [(true, _home), (false, _relayPort)]) {
+      final net = _Network()..homeUp = homeUp;
+      final hub = _routed(net, await _settings(_withRelay), _FakeRelay());
+      expect((await hub.vacuum()).state, 'docked');
+      expect(net.requests, contains('$at GET /api/vacuum'));
+    }
   });
 
   test('away with no relay known, it says it can\'t reach home', () async {

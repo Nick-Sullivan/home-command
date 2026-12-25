@@ -20,7 +20,7 @@ use hub::events::EventBus;
 use hub::kasa::{self, KasaClient};
 use hub::meross::{self, MerossClient, Position};
 use hub::pairing::{self, HubCa, Pairing};
-use hub::roborock::RoborockClient;
+use hub::roborock::{self, RoborockClient};
 
 #[derive(Parser)]
 #[command(about = "home_command hub")]
@@ -793,7 +793,11 @@ fn start_relay(
 }
 
 async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
-    if config.dahua.is_empty() && config.meross.is_empty() && config.kasa.is_empty() {
+    if config.dahua.is_empty()
+        && config.meross.is_empty()
+        && config.kasa.is_empty()
+        && config.roborock.is_empty()
+    {
         bail!("no devices configured");
     }
     let bus = EventBus::new();
@@ -856,6 +860,7 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
                 .map(|d| d.name.clone())
                 .chain(config.meross.iter().map(|d| d.name.clone()))
                 .chain(config.kasa.iter().map(|p| p.name.clone()))
+                .chain(config.roborock.iter().map(|v| v.name.clone()))
                 .chain(relay.then(|| hub::relay::mqtt::DEVICE.to_string()))
                 .collect(),
             no_video: config
@@ -933,6 +938,21 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
             name: plug.name.clone(),
             camera: plug.camera.clone(),
             client,
+            status,
+        });
+    }
+    if let Some(vacuum) = config.roborock.first() {
+        let status = std::sync::Arc::new(tokio::sync::watch::Sender::new(Default::default()));
+        info!(vacuum = %vacuum.name, host = %vacuum.host, "watching vacuum");
+        tokio::spawn(roborock::watch::watch(
+            vacuum.name.clone(),
+            RoborockClient::from_config(vacuum)?,
+            bus.clone(),
+            status.clone(),
+            roborock::watch::WatchOptions::default(),
+        ));
+        state = state.with_vacuum(hub::api::Vacuum {
+            name: vacuum.name.clone(),
             status,
         });
     }

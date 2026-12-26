@@ -85,8 +85,7 @@ class MyApp extends StatelessWidget {
   /// A pairing link the app was started with (debug builds).
   final String? startLink;
 
-  /// "Dusk", the launcher icon's colours: charcoal surfaces, an off-white
-  /// like the dish, and terracotta like its signal.
+  /// "Dusk": charcoal surfaces, an off-white, and terracotta.
   static final duskScheme =
       ColorScheme.fromSeed(
         seedColor: const Color(0xFFD6926F),

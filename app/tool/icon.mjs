@@ -1,210 +1,175 @@
-// Draws the launcher icon and the Play Store icon: `node tool/icon.mjs` (under half a minute).
-// One small 3D scene (a lit house standing on a hub, at night) is ray-marched onto Android's 108dp
-// adaptive-icon canvas. A launcher shows only the middle 72 units, usually as a circle, so everything
-// that matters stays inside that. The themed (one-colour) icon is drawn by hand from the same corners:
-// android/app/src/main/res/drawable/ic_launcher_monochrome.xml.
+// Draws the launcher icon and the Play Store icon: `node tool/icon.mjs` (about ten seconds).
+// A small 3D scene (a house standing on a phone) drawn flat: every face gets one of four hand-picked
+// shades, and objects get an ink outline. It fills Android's 108dp adaptive-icon canvas. A launcher shows
+// only the middle 72 units, usually as a circle, so everything that matters stays inside that. The themed
+// icon (Android 13, one colour) is the same drawing with its dark parts cut out.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { Worker, isMainThread, workerData } from 'node:worker_threads';
 
-const N = 108, VISIBLE = 72;
-const SCALE = 8, SIZE = N * SCALE, SAMPLES = 2, WORKERS = 4;
+const N = 108, VISIBLE = 72, SAFE_RADIUS = 33;
+const SCALE = 12, SIZE = N * SCALE, OUTLINE = 0.95;    // SCALE is pixels per unit, before shrinking to each icon's size
 const RES = fileURLToPath(new URL('../android/app/src/main/res/', import.meta.url));
 
-const { abs, max, min, sin, cos, exp, hypot, floor } = Math;
-const linear = (hex) => [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
+const { abs, max, min, sin, cos, hypot, floor, PI } = Math;
 const norm = (a) => { const l = hypot(...a); return a.map((v) => v / l); };
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const along = (p, d, t) => [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t];
 const clamp = (v, a = 0, b = 1) => max(a, min(b, v));
-const times = (a, k) => a.map((v) => v * k);
 
-// ---- colours ----
+// ---- colours: the app's charcoal, off-white and terracotta. [facing up, facing the sun, facing away, in shadow] ----
+const TOP = 0, SUNNY = 1, SHADED = 2, SHADOW = 3;
 const C = Object.fromEntries(Object.entries({
-  wall: '#efe6d8', trim: '#fff8ec', roof: '#c8643f', roofGap: '#a94e33', chimney: '#9c5a48',
-  door: '#8a93a8', doorGap: '#3a3e4b', glow: '#ffb03c', hot: '#ffd880',
-  grass: '#4c9670', bush: '#3c8a60', drive: '#a89a9c',
-  hub: '#5a6076', strip: '#ff8a50', ready: '#7be0a0', busy: '#ffc35a',
-  floor: '#2c2a4c', moon: '#fff0cf', star: '#fff9ee',
-}).map(([name, hex]) => [name, linear(hex)]));
-const SKY = [[0, '#121634'], [0.45, '#27295a'], [0.8, '#54407e'], [1, '#8a5488']].map(([at, hex]) => [at, linear(hex)]);
-const STARS = [[33, 28, 0.7], [76, 30, 0.9], [83, 41, 0.6], [45, 21, 0.6], [62, 22, 0.7], [25, 37, 0.6]]; // x, y, size on the canvas
-const MOON = { x: 35, y: 32, r: 5.5, biteX: 37.6, biteY: 30.4, biteR: 4.6 };
+  background: ['#343842', '#343842', '#1f2127', '#22252c'],    // the first is ic_launcher_background in colors.xml
+  ink: ['#15161b', '#15161b', '#15161b', '#15161b'],
+  metal: ['#c9ccd4', '#aeb3bf', '#868c9b', '#767c8b'],
+  bezel: ['#2e313a', '#2a2d35', '#1f2127', '#1c1e23'],
+  screen: ['#f6f2ea', '#f6f2ea', '#c4bdb6', '#c4bdb6'],
+  wall: ['#f6f2ea', '#ebe7df', '#bdb6b0', '#a39ca0'],
+  roof: ['#e27a4c', '#d3683c', '#a64a2b', '#8f3f28'],
+  roofGap: ['#bb5632', '#b04f2d', '#873a24', '#743222'],
+  terracotta: ['#e8a582', '#d6926f', '#a9654a', '#94553f'],
+  grey: ['#dcd6cc', '#dcd6cc', '#b0a9a4', '#a09a9a'],
+  slate: ['#5f6576', '#4d5261', '#2e313a', '#2a2d35'],
+  charcoal: ['#4d5261', '#3f4350', '#23262d', '#1f2127'],
+}).map(([name, shades]) => [name, shades.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)))]));
 
-// ---- the scene: x right, y up, z towards the camera, turned so two sides show ----
-const TURN = -0.62, turnCos = cos(TURN), turnSin = sin(TURN);
-const toScene = (x, z) => [x * turnCos - z * turnSin, x * turnSin + z * turnCos];
-const toWorld = (x, y, z) => [x * turnCos + z * turnSin, y, -x * turnSin + z * turnCos];
-const HUB = { x: 3.9, y: 0.78, z: 3.75 }, LAWN = 2.01, BACK = -9;    // half sizes; the lawn's height; where the floor ends
-const SMALL = 0.9, HOUSE_Z = -0.55;                                    // the house's scale and place on the lawn
-const W = 2.7, D = 2.9, H = 2.9, RIDGE = 5.3;                          // half width, half depth, wall height, ridge height
-const pitch = Math.atan((RIDGE - H) / W), ps = sin(pitch), pc = cos(pitch), SLOPE = W / pc + 0.62;
-const DOOR = 1.75, DRIVE = 1.84 * SMALL;
+// ---- the scene: x across the phone, y up, z down the phone towards its bottom edge ----
+const PHONE = { w: 2.75, d: 5.25, h: 0.68, round: 1, bezel: 0.24 };    // half width, half length, thickness
+const HOUSE = { w: 1.4, d: 1.45, h: 1.35, ridge: 2.65, z: 3 };         // half width, half depth, wall height, ridge height
+const EAVES = 0.34, ROOF = 0.36;                                         // how far the roof sticks out, and its thickness
+const FLOOR = PHONE.h + 0.02;                                            // what the house stands on
+const pitch = Math.atan((HOUSE.ridge - HOUSE.h) / HOUSE.w), ps = sin(pitch), pc = cos(pitch);
+const CUT_OUT = new Set(['background', 'ink', 'bezel', 'charcoal', 'slate', 'terracotta', 'grey']);    // see-through in the themed icon
+const APPS = [['roof', 'terracotta', 'slate'], ['terracotta', 'grey', 'roof'], ['slate', 'roof', 'terracotta']];
 
-const EYE = [0, 15, 34], TARGET = [0, 3.1, 0], FOCAL = 192;
-const forward = norm(TARGET.map((v, i) => v - EYE[i])), right = norm(cross(forward, [0, 1, 0])), up = cross(right, forward);
-
-const MOONLIGHT = norm([-0.7, 0.95, 0.7]), MOONLIGHT_COLOUR = times(linear('#a9b4ff'), 0.8), AMBIENT = times(linear('#6f78d0'), 0.55);
-const LAMPS = [
-  { at: toWorld(0, LAWN + 1.1 * SMALL, (D - 0.7) * SMALL + HOUSE_Z), colour: C.glow, power: 14.58, shadows: true },    // in the garage
-  { at: toWorld(0, 0.4, HUB.z + 1.5), colour: C.strip, power: 7.2 },    // the hub's strip, on the floor
-  { at: toWorld(HUB.x + 1.5, 0.4, 0), colour: C.strip, power: 7.2 },
-];
+// Seen from above with no perspective, turned so that the top of the phone points up and to the right.
+const TURN = 34 * PI / 180, TILT = 48 * PI / 180, SUN = norm([-0.6, 1.45, 0.55]);
+const right = [cos(TURN), 0, -sin(TURN)];
+const up = [-sin(TURN) * sin(TILT), cos(TILT), -cos(TURN) * sin(TILT)];
+const forward = [-sin(TURN) * cos(TILT), -sin(TILT), -cos(TURN) * cos(TILT)];
 
 // ---- how far a point is from the nearest object, and which one that is ----
-function box(x, y, z, a, b, c, round = 0) {
-  const X = abs(x) - a + round, Y = abs(y) - b + round, Z = abs(z) - c + round;
-  return hypot(max(X, 0), max(Y, 0), max(Z, 0)) + min(max(X, Y, Z), 0) - round;
+function box(x, y, z, a, b, c) {
+  const X = abs(x) - a, Y = abs(y) - b, Z = abs(z) - c;
+  return hypot(max(X, 0), max(Y, 0), max(Z, 0)) + min(max(X, Y, Z), 0);
 }
+/** A rectangle with rounded corners, seen from above. */
+function rounded(x, z, a, b, round) {
+  const X = abs(x) - a + round, Z = abs(z) - b + round;
+  return hypot(max(X, 0), max(Z, 0)) + min(max(X, Z), 0) - round;
+}
+const downRoof = (x, y) => abs(x) * pc - (y - FLOOR - HOUSE.ridge) * ps;
 let nearest, object;
 const add = (d, name) => { if (d < nearest) { nearest = d; object = name; } };
-function house(x, y, z) {
-  const outside = box(x, y - 3.1, z, 3.6, 3.4, 3.7);
-  if (outside > 1.2) return add((outside + 0.4) * SMALL, 'wall');    // far away: no need for the details
-  const over = abs(x) * ps + (y - RIDGE) * pc, down = abs(x) * pc - (y - RIDGE) * ps;    // above, and along, the roof's slope
-  const garage = box(x, y - 0.95, z - D, DOOR, 1.3, 1.6);
-  add(max(abs(x) - W, abs(z) - D, -y, over, -garage) * SMALL, 'wall');
-  add(max(abs(over - 0.2) - 0.2, down - SLOPE, abs(z) - D - 0.4) * SMALL, 'roof');
-  add(box(x, y - 1.75, z - D + 0.25, DOOR, 0.52, 0.08) * SMALL, 'door');
-  add(max(box(x, y - 0.95, z - D - 0.02, 1.98, 1.52, 0.1), -box(x, y - 0.95, z - D, DOOR, 1.3, 1)) * SMALL, 'trim');
-  add(box(x - 1.45, y - 4.9, z + 1.3, 0.48, 1.1, 0.48) * SMALL, 'chimney');
-  add(box(x - 1.45, y - 6, z + 1.3, 0.62, 0.16, 0.62) * SMALL, 'trim');
-}
 function distance(x, y, z) {
   nearest = 99;
-  const [a, b] = toScene(x, z);
-  house(a / SMALL, (y - LAWN) / SMALL, (b - HOUSE_Z) / SMALL);
-  add(box(a, y - 0.15 - HUB.y, b, HUB.x, HUB.y, HUB.z, 0.5), 'hub');
-  add(box(a, y - LAWN + 0.2, b, HUB.x - 0.32, 0.24, HUB.z - 0.32, 0.2), 'lawn');
-  add(hypot(a - 2.9, y - LAWN - 0.38, b - 2.35) - 0.66, 'bush');
-  add(z > BACK ? y : hypot(max(y, 0), z - BACK), 'floor');
+  add(y, 'background');
+  const edge = rounded(x, z, PHONE.w, PHONE.d, PHONE.round), face = abs(y - PHONE.h / 2) - PHONE.h / 2;
+  add(min(max(edge, face), 0) + hypot(max(edge, 0), max(face, 0)), 'phone');
+  const hy = y - FLOOR, hz = abs(z - HOUSE.z), over = abs(x) * ps + (hy - HOUSE.ridge) * pc;
+  add(max(abs(x) - HOUSE.w, hz - HOUSE.d, -hy, over), 'house');
+  add(max(abs(over - ROOF / 2) - ROOF / 2, downRoof(x, y) - HOUSE.w / pc - EAVES, hz - HOUSE.d - EAVES), 'roof');
+  add(box(x + 0.85, hy - 3.05, z - HOUSE.z + 0.85, 0.34, 0.75, 0.34), 'chimney');
   return nearest;
 }
 
-// ---- what each object is made of: { colour, shines } ----
-const matte = (colour) => ({ colour }), shining = (colour, k) => ({ colour: times(colour, k), shines: true });
-function pane(u, v, w, h) {
-  const U = abs(u), V = abs(v);
-  if (U > w + 0.17 || V > h + 0.17) return null;
-  return U > w || V > h || U < 0.07 || V < 0.07 ? matte(C.trim) : shining(mix(C.hot, C.glow, clamp(0.5 - v / h * 0.5)), 1.25);
-}
-function material(name, p, n) {
-  const [a, b] = toScene(p[0], p[2]), [side, front] = toScene(n[0], n[2]), y = p[1];
-  if (name === 'lawn') return matte(abs(a) < DRIVE && b > 0 ? C.drive : C.grass);
-  if (name === 'hub') {
-    if (abs(y - 0.4776) < 0.17 && n[1] < 0.6) return shining(C.strip, 1.5);
-    if (b > 1) for (const [at, colour] of [[-2.5, C.ready], [-1.8, C.ready], [-1.1, C.busy]]) if (hypot(a - at, y - 1.1484) < 0.22) return shining(colour, 1.2);
-    return matte(C.hub);
+// ---- what each object is made of ----
+function phoneScreen(x, z) {
+  const inside = (cx, cz, a, b, round) => rounded(x - cx, z - cz, a, b, round) < 0;
+  if (!inside(0, 0, PHONE.w - PHONE.bezel, PHONE.d - PHONE.bezel, 0.78)) return 'bezel';
+  const bar = 0.78 - PHONE.d;    // the status bar: the time, the camera hole, the signal and the battery
+  if (hypot(x, z - bar) < 0.23) return 'ink';
+  if (inside(-1.62, bar, 0.42, 0.12, 0.05) || hypot(x - 1.22, z - bar) < 0.14 || inside(1.78, bar, 0.26, 0.14, 0.06)) return 'charcoal';
+  for (let row = 0; row < 3; row++) for (let i = 0; i < 3; i++) {
+    if (inside((i - 1) * 1.5, -3.2 + row * 1.24, 0.5, 0.5, 0.18)) return APPS[row][i];
   }
-  const x = a / SMALL, hy = (y - LAWN) / SMALL, z = (b - HOUSE_Z) / SMALL;    // in the house's own measurements
-  if (name === 'wall') {
-    if (z < D - 0.05 && z > D - 1.65 && abs(x) < DOOR + 0.01 && hy < 2.26) return shining(mix(C.glow, C.hot, clamp(hy / 1.4)), 1.15);
-    return (front > 0.7 ? pane(x, hy - 3.65, 0.52, 0.52) : abs(side) > 0.7 ? pane(abs(z) - 1.35, hy - 1.65, 0.62, 0.68) : null) || matte(C.wall);
+  return 'screen';
+}
+function material(name, [x, y, z], n) {
+  if (name === 'phone') {
+    if (n[1] > 0.2) return phoneScreen(x, z);
+    const button = abs(z + 2.9) < 0.42 || abs(z + 1.1) < 0.85;
+    return n[0] > 0.8 && abs(y - PHONE.h / 2) < 0.17 && button ? 'charcoal' : 'metal';
   }
   if (name === 'roof') {
-    if (abs(front) > 0.7 || n[1] < 0.1) return matte(C.trim);
-    const row = (abs(x) * pc - (hy - RIDGE) * ps) / 0.72;
-    return matte(row - floor(row) < 0.16 ? C.roofGap : C.roof);
+    if (n[2] > 0.7 || n[1] < 0.2) return 'wall';    // its white edge
+    const along = (downRoof(x, y) + 0.1) / 0.95;
+    return along - floor(along) < 0.26 ? 'roofGap' : 'roof';
   }
-  if (name === 'door') return matte(((hy - 1.23) / 0.35) % 1 < 0.16 ? C.doorGap : C.door);
-  return matte(C[name]);
-}
-function sky(x, y) {
-  const fromMoon = hypot(x - MOON.x, y - MOON.y);
-  if (fromMoon < MOON.r && hypot(x - MOON.biteX, y - MOON.biteY) > MOON.biteR) return C.moon;
-  if (fromMoon > 8 && STARS.some(([a, b, r]) => abs(x - a) + abs(y - b) < r)) return C.star;
-  const t = clamp((y - 14) / 40), i = SKY.findIndex(([at], k) => k === SKY.length - 2 || t <= SKY[k + 1][0]);
-  return mix(SKY[i][1], SKY[i + 1][1], (t - SKY[i][0]) / (SKY[i + 1][0] - SKY[i][0]));
+  if (name === 'house') {
+    const hy = y - FLOOR;
+    if (n[2] < 0.7 || abs(x) > HOUSE.w * 0.66 || hy > 1.34) return 'wall';
+    return hy % 0.46 < 0.15 ? 'charcoal' : 'slate';    // the garage door
+  }
+  return name === 'chimney' ? 'wall' : name;
 }
 
 // ---- rays ----
-const along = (p, d, t) => [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t];
 /** How far a ray goes before it hits something, or -1. */
 function hit(from, dir, far) {
-  for (let i = 0, t = 0.04; i < 150 && t < far; i++) {
+  for (let i = 0, t = 0.05; i < 220 && t < far; i++) {
     const d = distance(...along(from, dir, t));
-    if (d < 0.004) return t;
-    t += d * 0.88;
+    if (d < 0.003) return t;
+    t += d * 0.9;
   }
   return -1;
-}
-/** How much light gets through, 0 to 1. A higher `sharp` gives harder shadows. */
-function through(from, dir, far, sharp) {
-  let light = 1;
-  for (let i = 0, t = 0.04; i < 150 && t < far; i++) {
-    const d = distance(...along(from, dir, t));
-    if (d < 0.004) return 0;
-    light = min(light, sharp * d / t);
-    t += d * 0.88;
-  }
-  return clamp(light);
 }
 function normalAt(p) {
   return norm([0, 1, 2].map((i) => {
     const a = [...p], b = [...p];
-    a[i] += 0.01; b[i] -= 0.01;
+    a[i] += 0.004; b[i] -= 0.004;
     return distance(...a) - distance(...b);
   }));
 }
-function lightAt(p, n) {
-  const from = along(p, n, 0.05), facing = max(0, dot(n, MOONLIGHT)), moon = facing && facing * through(from, MOONLIGHT, 30, 14);
-  let open = 1;    // corners and creases get less light from the sky
-  for (const h of [0.2, 0.5, 1]) open -= (h - distance(...along(p, n, h))) / h * 0.27;
-  const sum = [0, 1, 2].map((i) => MOONLIGHT_COLOUR[i] * moon + AMBIENT[i] * (0.75 + 0.35 * n[1]) * clamp(open));
-  for (const lamp of LAMPS) {
-    const to = lamp.at.map((v, i) => v - p[i]), far = hypot(...to), dir = times(to, 1 / far);
-    let k = lamp.power * clamp(dot(n, dir) * 0.8 + 0.2) / (1 + far * far * 1.1);
-    if (k < 0.01) continue;
-    if (lamp.shadows) k *= through(from, dir, far - 0.1, 10);
-    for (let i = 0; i < 3; i++) sum[i] += lamp.colour[i] * k;
+/** Centres the scene on the canvas and scales it to the safe circle: canvas x, y to where that ray starts. */
+function camera() {
+  const { w, d, h, ridge, z } = HOUSE, corners = [];
+  for (const a of [-1, 1]) for (const b of [-1, 1]) {
+    corners.push([a * (PHONE.w - 0.3), PHONE.h / 2, b * (PHONE.d - 0.3)], [a * (w + 0.3), FLOOR + h - 0.2, z + b * (d + EAVES)], [0, FLOOR + ridge + ROOF, z + b * (d + EAVES)]);
   }
-  return sum;
+  const xs = corners.map((p) => dot(p, right)), ys = corners.map((p) => dot(p, up));
+  const cx = (min(...xs) + max(...xs)) / 2, cy = (min(...ys) + max(...ys)) / 2;
+  const scale = SAFE_RADIUS / max(...xs.map((x, i) => hypot(x - cx, ys[i] - cy)));
+  return (x, y) => {
+    const u = cx + (x - N / 2) / scale, v = cy - (y - N / 2) / scale;
+    return [0, 1, 2].map((i) => right[i] * u + up[i] * v - forward[i] * 30);
+  };
 }
-function look(x, y) {
-  const dir = norm(forward.map((v, i) => v + right[i] * (x - N / 2) / FOCAL - up[i] * (y - N / 2) / FOCAL)), t = hit(EYE, dir, 80);
-  if (t < 0) return { colour: sky(x, y) };
-  const p = along(EYE, dir, t);
+function look(from) {
+  const p = along(from, forward, hit(from, forward, 90));
   distance(...p);
-  const name = object, n = normalAt(p), m = material(name, p, n);
-  if (m.shines) return m;
-  const light = lightAt(p, n), edge = name === 'floor' ? 0 : (1 - max(0, -dot(n, dir))) ** 3 * 0.132;
-  return { colour: m.colour.map((v, i) => v * light[i] + edge * [1, 0.55, 0.45][i]) };
+  const name = object, n = normalAt(p), sun = dot(n, SUN);
+  const shadow = sun > 0.02 && hit(along(p, n, 0.07), SUN, 40) > 0;
+  const shade = shadow ? SHADOW : n[1] > 0.93 ? TOP : sun > (n[1] > 0.4 ? 0.5 : 0.02) ? SUNNY : SHADED;
+  const made = material(name, p, n);
+  return { name, colour: C[made][shade], solid: !CUT_OUT.has(made) && !(name === 'phone' && made === 'roof') };
 }
 
-/** Draws every WORKERS-th row, starting at `first`: the picture, and only what shines in it. */
-function drawRows(first, picture, shine) {
-  for (let y = first; y < SIZE; y += WORKERS) for (let x = 0; x < SIZE; x++) {
-    const at = (y * SIZE + x) * 3;
-    for (let j = 0; j < SAMPLES; j++) for (let i = 0; i < SAMPLES; i++) {
-      const { colour, shines } = look((x + (i + 0.5) / SAMPLES) / SCALE, (y + (j + 0.5) / SAMPLES) / SCALE);
-      for (let k = 0; k < 3; k++) {
-        const v = min(colour[k], 1.6) / SAMPLES ** 2;
-        picture[at + k] += v;
-        if (shines) shine[at + k] += v;
-      }
+/** The whole canvas in RGB, and the themed icon's shape in white on black. Where two objects meet, the outline is drawn on whichever is further down this list. */
+const LAYERS = ['chimney', 'roof', 'house', 'phone', 'background'];
+function draw() {
+  const start = camera(), layer = new Uint8Array(SIZE * SIZE), picture = Buffer.alloc(SIZE * SIZE * 3), shape = Buffer.alloc(SIZE * SIZE * 3);
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+    const { name, colour, solid } = look(start((x + 0.5) / SCALE, (y + 0.5) / SCALE));
+    layer[y * SIZE + x] = LAYERS.indexOf(name);
+    picture.set(colour, (y * SIZE + x) * 3);
+    if (solid) shape.fill(255, (y * SIZE + x) * 3, (y * SIZE + x + 1) * 3);
+  }
+  const reach = OUTLINE * SCALE, near = [];
+  for (let j = -floor(reach); j <= reach; j++) for (let i = -floor(reach); i <= reach; i++) if (hypot(i, j) <= reach) near.push([i, j]);
+  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
+    const own = layer[y * SIZE + x];
+    if (own && near.some(([i, j]) => x + i >= 0 && y + j >= 0 && x + i < SIZE && y + j < SIZE && layer[(y + j) * SIZE + x + i] < own)) {
+      picture.set(C.ink[0], (y * SIZE + x) * 3);
+      shape.fill(0, (y * SIZE + x) * 3, (y * SIZE + x + 1) * 3);
     }
   }
+  return { picture, shape };
 }
 
 // ---- finishing ----
-function blur(from, spread) {
-  const reach = Math.ceil(spread * 2.5), weights = Array.from({ length: reach * 2 + 1 }, (_, i) => exp(-((i - reach) ** 2) / 2 / spread ** 2));
-  const total = weights.reduce((a, b) => a + b);
-  for (const [dx, dy] of [[1, 0], [0, 1]]) {
-    const to = new Float32Array(from.length);
-    for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) for (let i = -reach; i <= reach; i++) {
-      const X = x + dx * i, Y = y + dy * i;
-      if (X < 0 || Y < 0 || X >= SIZE || Y >= SIZE) continue;
-      const w = weights[i + reach] / total, a = (y * SIZE + x) * 3, b = (Y * SIZE + X) * 3;
-      for (let k = 0; k < 3; k++) to[a + k] += from[b + k] * w;
-    }
-    from = to;
-  }
-  return from;
-}
 /** The square of `span` units in the middle of the canvas, at `size` pixels: RGBA, cut to a circle if `round`. */
 function shot(picture, span, size, round = false) {
   const out = Buffer.alloc(size * size * 4), k = span * SCALE / size, start = (N - span) / 2 * SCALE;
@@ -215,9 +180,14 @@ function shot(picture, span, size, round = false) {
       for (let c = 0; c < 3; c++) sum[c] += picture[(j * SIZE + i) * 3 + c] * w;
     }
     const alpha = round ? clamp(size / 2 - hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) + 0.5) : 1;
-    out.set([...sum.map((v) => Math.round(clamp(v) ** (1 / 2.2) * 255)), Math.round(alpha * 255)], (y * size + x) * 4);
+    out.set([...sum.map(Math.round), Math.round(alpha * 255)], (y * size + x) * 4);
   }
   return out;
+}
+/** White, and as see-through as the shape is dark. */
+function themed(rgba) {
+  for (let i = 0; i < rgba.length; i += 4) rgba.set([255, 255, 255, rgba[i]], i);
+  return rgba;
 }
 function crc32(bytes) {
   let c = ~0;
@@ -237,20 +207,10 @@ function save(file, size, rgba) {
   fs.writeFileSync(file, Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]));
 }
 
-if (isMainThread) {
-  const shared = () => new SharedArrayBuffer(SIZE * SIZE * 3 * 4), buffers = { picture: shared(), shine: shared() };
-  await Promise.all(Array.from({ length: WORKERS }, (_, first) => new Promise((done, failed) => {
-    new Worker(new URL(import.meta.url), { workerData: { first, ...buffers } }).on('error', failed).on('exit', done);
-  })));
-  const picture = new Float32Array(buffers.picture), shine = new Float32Array(buffers.shine);
-  for (const [spread, strength] of [[1.3, 0.35], [4.5, 0.45]]) blur(shine, spread * SCALE).forEach((v, i) => { picture[i] += v * strength; });
-  picture.forEach((v, i) => { if (v > 0.6) picture[i] = 0.6 + 0.4 * (1 - exp(-(v - 0.6) / 0.4)); });    // ease the brightest parts towards white
-
-  for (const [name, density] of Object.entries({ mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 })) {
-    save(`${RES}drawable-${name}/ic_launcher_foreground.png`, N * density, shot(picture, N, N * density));
-    save(`${RES}mipmap-${name}/ic_launcher.png`, 48 * density, shot(picture, VISIBLE, 48 * density, true));    // Android 7, which has no adaptive icons
-  }
-  save(fileURLToPath(new URL('play-store-icon.png', import.meta.url)), 512, shot(picture, VISIBLE, 512));    // uploaded by hand in the Play Console
-} else {
-  drawRows(workerData.first, new Float32Array(workerData.picture), new Float32Array(workerData.shine));
+const { picture, shape } = draw();
+for (const [name, density] of Object.entries({ mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 })) {
+  save(`${RES}drawable-${name}/ic_launcher_foreground.png`, N * density, shot(picture, N, N * density));
+  save(`${RES}drawable-${name}/ic_launcher_monochrome.png`, N * density, themed(shot(shape, N, N * density)));
+  save(`${RES}mipmap-${name}/ic_launcher.png`, 48 * density, shot(picture, VISIBLE, 48 * density, true));    // Android 7, which has no adaptive icons
 }
+save(fileURLToPath(new URL('play-store-icon.png', import.meta.url)), 512, shot(picture, VISIBLE, 512));    // uploaded by hand in the Play Console

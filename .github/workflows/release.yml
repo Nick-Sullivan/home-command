@@ -1,8 +1,8 @@
 # Every push to main:
 #
 #             ┌→ hub: check, build ┐
-#     plan ───┤                    ├──→ release: hub to the Pi, then app to Play
-#             └→ app: check, build ┘
+#     plan ───┼→ check-app         ┼──→ release: hub to the Pi, then app to Play
+#             └→ build-app         ┘
 #
 # Only what has changed is built and released. The Pi installs the newest hub
 # release within about a minute (see deploy/README.md). The app goes to Google
@@ -109,7 +109,9 @@ jobs:
           path: dist/homecommand-aarch64.tar.gz*
           retention-days: 1
 
-  app:
+  # The app is checked and built at the same time, in a job each. The release
+  # waits for both. The steps named with & here are used again, with *, below.
+  check-app:
     needs: plan
     runs-on: ubuntu-latest
     steps:
@@ -117,21 +119,26 @@ jobs:
       # Flutter and Java, at the versions in app/mise.toml. mise would download
       # Flutter's 1.4 GB package for every platform, so give it a plain checkout
       # instead: Flutter then fetches only the parts it uses, and they're cached.
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c   # v4.3.0
+      - &mise
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c   # v4.3.0
         with:
           version: 2026.3.17
           working_directory: app
           install: false
           cache: false
           env: false
-      - id: flutter
+      - &flutter-version
+        id: flutter
         name: Flutter's version
         run: echo "version=$(sed -nE 's/^flutter = "(.*)"/\1/p' app/mise.toml)" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/cache@v5
+      - &flutter-cache
+        uses: actions/cache@v5
         with:
           path: ~/flutter
-          key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}
-      - name: Install Flutter and Java
+          key: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}-${{ github.job }}
+          restore-keys: flutter-${{ runner.os }}-${{ steps.flutter.outputs.version }}
+      - &flutter-install
+        name: Install Flutter and Java
         env:
           VERSION: ${{ steps.flutter.outputs.version }}
         run: |
@@ -140,9 +147,11 @@ jobs:
           fi
           mise -C app link "flutter@$VERSION" ~/flutter
           mise -C app install
-      # The Kotlin tests build the hub's relay code.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3
-      - uses: actions/cache@v5
+      # One for both jobs: it's over 2 GB, and GitHub keeps 10 GB in all. build-app
+      # saves it. A miss means the app has changed, so that job is running.
+      - &gradle-cache
+        uses: actions/cache/restore@v5
+        id: gradle
         with:
           path: |
             ~/.gradle/caches
@@ -151,21 +160,41 @@ jobs:
           restore-keys: gradle-
       # What Gradle compiled (a few MB). Saved every time, so the next run
       # compiles only what changed.
-      - uses: actions/cache@v5
+      - &compiled-cache
+        uses: actions/cache@v5
         with:
           path: ~/.gradle/caches/build-cache-1
-          key: compiled-${{ runner.os }}-${{ github.sha }}
-          restore-keys: compiled-${{ runner.os }}-
-      - uses: actions/cache@v5
+          key: compiled-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: |
+            compiled-${{ runner.os }}-${{ github.job }}-
+            compiled-${{ runner.os }}-
+      - &pub-cache
+        uses: actions/cache@v5
         with:
           path: ~/.pub-cache
           key: pub-${{ hashFiles('app/pubspec.lock') }}
 
+      # The Kotlin tests build the hub's relay code.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0   # v2.9.3
+
       - name: Check
         run: mise -C app run check
 
+  build-app:
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - *mise
+      - *flutter-version
+      - *flutter-cache
+      - *flutter-install
+      - *gradle-cache
+      - *compiled-cache
+      - *pub-cache
+
       - name: Restore upload keystore
-        if: needs.plan.outputs.app == 'true'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -187,7 +216,6 @@ jobs:
           keyPassword=$KEY_PASSWORD
           END
       - name: Build
-        if: needs.plan.outputs.app == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
@@ -195,16 +223,30 @@ jobs:
             --build-name="${VERSION#v}" \
             --build-number="$((1000 + GITHUB_RUN_NUMBER))"
       - uses: actions/upload-artifact@v6
-        if: needs.plan.outputs.app == 'true'
         with:
           name: app
           path: app/build/app/outputs/bundle/release/app-release.aab
           retention-days: 1
+      - uses: actions/cache/save@v5
+        if: steps.gradle.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
 
   # The hub first, so the app never needs an API the hub's release lacks.
   release:
-    needs: [plan, hub, app]
-    if: needs.plan.outputs.hub == 'true' || needs.plan.outputs.app == 'true'
+    needs: [plan, hub, check-app, build-app]
+    # build-app is skipped when the app hasn't changed, which would skip this too
+    # without !cancelled(). That also turns off the usual wait for success, so
+    # each job's result is checked here.
+    if: >-
+      ${{ !cancelled()
+      && needs.hub.result == 'success'
+      && needs.check-app.result == 'success'
+      && (needs.build-app.result == 'success' || needs.build-app.result == 'skipped')
+      && (needs.plan.outputs.hub == 'true' || needs.plan.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # the only job that can publish

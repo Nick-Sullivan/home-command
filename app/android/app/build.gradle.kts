@@ -20,8 +20,9 @@ android {
     // Pinned as in command_tower (Play's target-API requirement), so the
     // level doesn't track Flutter's default.
     compileSdk = 36
-    // The plugins (bonsoir, flutter_webrtc and others) need NDK 27.
-    ndkVersion = "27.0.12077973"
+    // The plugins (bonsoir, flutter_webrtc and others) need NDK 27. This one is
+    // already on GitHub's machines; any other is a 660 MB download on every run.
+    ndkVersion = "27.3.13750724"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

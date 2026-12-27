@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The icon's floor, behind its picture, and the app's darkest surface for the splash. -->
-    <color name="ic_launcher_background">#1C1A45</color>
+    <!-- The icon's background, behind its picture, and the app's darkest surface for the splash. -->
+    <color name="ic_launcher_background">#343842</color>
     <color name="launch_background">#24272F</color>
 </resources>

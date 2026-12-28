@@ -9,6 +9,7 @@ import 'hub/routed_hub.dart';
 import 'settings/app_settings.dart';
 import 'settings/hub_address.dart';
 import 'settings/pairing_scanner.dart';
+import 'vacuum/roborock_app.dart';
 import 'video/stream_player.dart';
 
 Future<void> main() async {
@@ -50,6 +51,7 @@ Future<void> main() async {
       finder: BonsoirHubFinder(),
       scan: scanPairingCode,
       shortcuts: shortcuts,
+      openRoborock: openRoborockApp,
       startLink: startLink,
     ),
   );
@@ -64,6 +66,7 @@ class MyApp extends StatelessWidget {
     required this.finder,
     required this.scan,
     required this.shortcuts,
+    required this.openRoborock,
     this.startLink,
   });
 
@@ -81,6 +84,10 @@ class MyApp extends StatelessWidget {
 
   /// Screens the launcher's shortcuts ask for; driven directly in tests.
   final LaunchShortcuts shortcuts;
+
+  /// Opens the Roborock app, on the vacuum with that ID if there is one, or
+  /// false if it isn't installed; swapped for a fake in tests.
+  final Future<bool> Function(String? duid) openRoborock;
 
   /// A pairing link the app was started with (debug builds).
   final String? startLink;
@@ -105,8 +112,9 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Home Command',
-      debugShowCheckedModeBanner: false,
+      // The name in the recent apps; the launcher's is appLabel in
+      // android/app/build.gradle.kts. Debug builds also get Flutter's banner.
+      title: kDebugMode ? 'dbg: Home Command' : 'Home Command',
       // Dark, like the camera views it mostly shows.
       themeMode: ThemeMode.dark,
       darkTheme: ThemeData(colorScheme: duskScheme),
@@ -131,6 +139,7 @@ class MyApp extends StatelessWidget {
             hub: hubAt(address, pin),
             playerFor: playerFor,
             shortcuts: shortcuts,
+            openRoborock: openRoborock,
             onOpenSettings: () => _openSettings(context),
           );
         },

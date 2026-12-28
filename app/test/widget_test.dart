@@ -218,6 +218,16 @@ const _pin = 'Q0EtZmluZ2VycHJpbnQ';
 /// What the next scan reads; null as if cancelled.
 String? _scanned;
 
+/// The vacuum IDs the Roborock app was opened with, and whether it's there
+/// to open.
+late List<String?> _roborockOpens;
+late bool _roborockInstalled;
+
+Future<bool> _openRoborock(String? duid) async {
+  _roborockOpens.add(duid);
+  return _roborockInstalled;
+}
+
 Future<AppSettings> _pumpApp(
   WidgetTester tester, {
   Map<String, Object> saved = const {},
@@ -231,6 +241,8 @@ Future<AppSettings> _pumpApp(
   _players = [];
   _finder = _FakeFinder();
   _scanned = null;
+  _roborockOpens = [];
+  _roborockInstalled = true;
   _shortcuts = LaunchShortcuts();
   addTearDown(_shortcuts.dispose);
   if (startedFrom != null) _shortcuts.open(startedFrom);
@@ -244,6 +256,7 @@ Future<AppSettings> _pumpApp(
       finder: _finder,
       scan: (_) async => _scanned,
       shortcuts: _shortcuts,
+      openRoborock: _openRoborock,
       startLink: startLink,
       playerFor: (hub, camera) {
         final player = _FakePlayer(camera);
@@ -571,6 +584,28 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey(('vacuum', 'error'))), findsOneWidget);
       expect(state(tester), 'Docked');
+      await leave(tester);
+    });
+
+    testWidgets('opens the Roborock app on this vacuum', (tester) async {
+      const robot = Vacuum(name: 'vacuum', online: true, duid: 'abc123');
+      await openVacuum(tester, as: robot);
+      await tester.tap(find.text('Open Roborock'));
+      expect(_roborockOpens, ['abc123']);
+      await leave(tester);
+    });
+
+    testWidgets('opens the Roborock app, even with no hub', (tester) async {
+      await openVacuum(tester, down: true);
+      await tester.tap(find.text('Open Roborock'));
+      await tester.pump();
+      expect(_roborockOpens, [null]);
+      expect(find.byType(SnackBar), findsNothing);
+
+      _roborockInstalled = false;
+      await tester.tap(find.text('Open Roborock'));
+      await tester.pump();
+      expect(find.text('Roborock not installed'), findsOneWidget);
       await leave(tester);
     });
 
@@ -1401,6 +1436,7 @@ void main() {
         finder: _FakeFinder(),
         scan: (_) async => null,
         shortcuts: LaunchShortcuts(),
+        openRoborock: _openRoborock,
         playerFor: (hub, camera) {
           final player = _FakePlayer(camera);
           _players.add(player);

@@ -324,6 +324,7 @@ class Vacuum {
     this.cleanSeconds,
     this.error,
     this.dockError,
+    this.duid,
   });
 
   final String name;
@@ -349,6 +350,9 @@ class Vacuum {
   /// The same for its dock.
   final int? dockError;
 
+  /// Roborock's own ID for it, if the hub knows it.
+  final String? duid;
+
   static Vacuum? fromJson(Object? json) {
     int? number(Object? value) => value is int ? value : null;
     if (json case {'name': String name, 'online': bool online}) {
@@ -365,6 +369,10 @@ class Vacuum {
         cleanSeconds: number(json['clean_seconds']),
         error: number(json['error']),
         dockError: number(json['dock_error']),
+        duid: switch (json['duid']) {
+          final String duid => duid,
+          _ => null,
+        },
       );
     }
     return null;
@@ -381,7 +389,8 @@ class Vacuum {
       other.cleanAreaM2 == cleanAreaM2 &&
       other.cleanSeconds == cleanSeconds &&
       other.error == error &&
-      other.dockError == dockError;
+      other.dockError == dockError &&
+      other.duid == duid;
 
   @override
   int get hashCode => Object.hash(
@@ -394,13 +403,15 @@ class Vacuum {
     cleanSeconds,
     error,
     dockError,
+    duid,
   );
 
   @override
   String toString() =>
       'Vacuum($name, $state, online: $online, battery: $battery, '
       'progress: $progress, cleanAreaM2: $cleanAreaM2, '
-      'cleanSeconds: $cleanSeconds, error: $error, dockError: $dockError)';
+      'cleanSeconds: $cleanSeconds, error: $error, dockError: $dockError, '
+      'duid: $duid)';
 }
 
 /// One side of a WebRTC handshake.

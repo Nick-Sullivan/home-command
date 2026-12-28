@@ -67,6 +67,8 @@ host = "192.168.1.40"     # give it a DHCP reservation
 # name = "vacuum"
 # host = "192.168.1.150"   # give it a DHCP reservation
 # key = "0123456789abcdef" # or set ROBOROCK_KEY
+# duid = "abc123"          # it broadcasts this; lets the app open the
+#                          # Roborock app on this vacuum
 
 # The app API (`cargo hub run`). These are the defaults.
 # [api]

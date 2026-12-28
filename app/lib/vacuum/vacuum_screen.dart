@@ -5,9 +5,17 @@ import 'vacuum_controller.dart';
 
 /// The vacuum: what it's doing, its battery, and how the clean is going.
 class VacuumScreen extends StatefulWidget {
-  const VacuumScreen({super.key, required this.hub});
+  const VacuumScreen({
+    super.key,
+    required this.hub,
+    required this.openRoborock,
+  });
 
   final Hub hub;
+
+  /// Opens the Roborock app, on the vacuum with that ID if there is one; false
+  /// if it isn't installed.
+  final Future<bool> Function(String? duid) openRoborock;
 
   @override
   State<VacuumScreen> createState() => _VacuumScreenState();
@@ -36,7 +44,23 @@ class _VacuumScreenState extends State<VacuumScreen> {
         listenable: _controller,
         builder: (context, _) => _body(context),
       ),
+      // Outside the body: it works without the hub too.
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.all(24),
+        child: OutlinedButton.icon(
+          onPressed: _openRoborock,
+          icon: const Icon(Icons.open_in_new),
+          label: const Text('Open Roborock'),
+        ),
+      ),
     );
+  }
+
+  Future<void> _openRoborock() async {
+    if (await widget.openRoborock(_controller.vacuum?.duid) || !mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Roborock not installed')));
   }
 
   Widget _body(BuildContext context) {

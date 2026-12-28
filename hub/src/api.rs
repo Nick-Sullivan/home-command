@@ -49,12 +49,13 @@
 //! - `POST /api/lights/{name}` with `{"on": true|false}` → that light, once
 //!   the plug reads back switched. 404 for an unknown light, 502 if the plug
 //!   is unreachable or didn't switch.
-//! - `GET  /api/vacuum`               → `{"name": "vacuum", "online": true, "state": "cleaning", "battery": 87, "progress": 44, "clean_area_m2": 26, "clean_seconds": 1620, "error": null, "dock_error": null}`
+//! - `GET  /api/vacuum`               → `{"name": "vacuum", "online": true, "state": "cleaning", "battery": 87, "progress": 44, "clean_area_m2": 26, "clean_seconds": 1620, "error": null, "dock_error": null, "duid": "abc123"}`
 //!   (`state` is a word to show as it is, see
 //!   [`crate::roborock::Status::word`]; it and `battery`, in percent, are
 //!   null until the vacuum has been read. `progress` (percent),
 //!   `clean_area_m2` and `clean_seconds` are this clean's, null when it isn't
-//!   cleaning. `error` and `dock_error` are Roborock's numbers, or null.)
+//!   cleaning. `error` and `dock_error` are Roborock's numbers, or null.
+//!   `duid` is Roborock's ID for it, null if hub.toml doesn't have it.)
 //!   404 if no vacuum is configured. Read-only: there's no `POST`.
 //! - `GET  /api/status`               → everything the Pi's status page
 //!   shows about the hub: version, uptime, each device's reachability, each
@@ -163,6 +164,7 @@ pub struct Light {
 /// The vacuum, as the API shows it.
 pub struct Vacuum {
     pub name: String,
+    pub duid: Option<String>,
     /// Shared with the vacuum's watcher, which keeps it current.
     pub status: Arc<watch::Sender<VacuumStatus>>,
 }
@@ -343,6 +345,7 @@ pub struct VacuumView {
     pub clean_seconds: Option<i64>,
     pub error: Option<i64>,
     pub dock_error: Option<i64>,
+    pub duid: Option<String>,
 }
 
 async fn vacuum(State(state): State<ApiState>) -> Response {
@@ -366,6 +369,7 @@ async fn vacuum(State(state): State<ApiState>) -> Response {
         clean_seconds: clean.and_then(|s| s.clean_seconds),
         error: last.and_then(|s| fault(s.error)),
         dock_error: last.and_then(|s| fault(s.dock_error)),
+        duid: vacuum.duid.clone(),
     })
     .into_response()
 }

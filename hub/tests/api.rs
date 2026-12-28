@@ -789,6 +789,7 @@ async fn hub_with_vacuum(status: Arc<tokio::sync::watch::Sender<VacuumStatus>>) 
     let url = format!("http://{}", listener.local_addr().unwrap());
     let state = ApiState::new(vec![], nowhere().await).with_vacuum(Vacuum {
         name: "vacuum".into(),
+        duid: Some("abc123".into()),
         status,
     });
     tokio::spawn(async move { serve(listener, state).await.unwrap() });
@@ -817,6 +818,7 @@ async fn the_vacuum_in_each_recorded_state() {
         clean_seconds: None,
         error: None,
         dock_error: None,
+        duid: Some("abc123".into()),
     };
     assert_eq!(vacuum_view(&hub).await, unread);
 

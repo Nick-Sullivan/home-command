@@ -12,6 +12,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         shortcuts = ShortcutChannel(flutterEngine.dartExecutor.binaryMessenger, intent)
+        AppChannel(flutterEngine.dartExecutor.binaryMessenger, this)
         val tls = HubTls()
         tls.startLink = intent?.dataString
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, HubTls.CHANNEL)

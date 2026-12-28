@@ -166,6 +166,22 @@ cleaning, 10 paused, 12 error, 23 washing the mop, 26 going to wash it), the
 error codes, every command that changes something, the `L01` variant
 (AES-256-GCM) some models want, and that maps come only through the cloud.
 
+Controls, from Home Assistant's `vacuum.py` (2026-12-28; none ever sent here):
+`app_start`, `app_pause`, `app_stop`, `app_charge` (dock) and `find_me`, without
+params; `app_segment_clean` with `[{"segments": [16, 17]}]` for rooms. To carry
+on after a pause it goes by `in_cleaning`: 2 `resume_zoned_clean`, 3
+`resume_segment_clean`, 4 `app_resume_build_map`, else `app_start`. Our
+capture of a clean of chosen rooms has 3. Home Assistant's docs say the vacuum
+blocks its local API while it has no internet.
+
+Opening the Roborock app on the vacuum's own screen, map included
+(`AppChannel.kt`; worked on the phone with app 4.78.12, 2026-12-28, both
+closed and already open): the app's launch intent plus what its home-screen
+widget sends, `goto_device` = the `duid` (in hub.toml), `goto_device_type` =
+`appwidget`, `goto_device_by_appwidget` = true (boolean), and
+`FLAG_ACTIVITY_CLEAR_TASK`. Undocumented, so an update may break it. No link
+was found to a screen further in.
+
 The local key is 16 characters and came once from the Roborock account
 (emailed code, home data, `local_key`). It lasts until the vacuum is set up
 again. It's `key` in hub.toml. What a wrong key does is not known: the fake

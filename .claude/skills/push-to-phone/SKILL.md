@@ -6,7 +6,7 @@ description: Build the app as a local debug APK and install it on the user's pho
 # Pushing the app to the phone
 
 A debug build from this laptop. Debug builds are a separate app,
-`com.nicksullivan.home_command.dev`, labelled "Home Command (dev)", so it
+`com.nicksullivan.home_command.dev`, labelled "dbg: Home Command", so it
 installs next to the Play copy (`com.nicksullivan.home_command`) and has its
 own pairing. `adb install -r` keeps that pairing.
 

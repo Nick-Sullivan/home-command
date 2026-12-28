@@ -282,6 +282,9 @@ pub struct RoborockVacuum {
     /// Environment variable holding the local key, if `key` is unset.
     #[serde(default = "default_roborock_key_env")]
     pub key_env: String,
+    /// Roborock's own ID for it, which it broadcasts. Only for the app, to
+    /// open the Roborock app on this vacuum.
+    pub duid: Option<String>,
 }
 
 impl RoborockVacuum {
@@ -752,6 +755,7 @@ mod tests {
         let v = config.vacuum("vacuum").unwrap();
         assert_eq!(v.addr(), "192.168.1.150:58867");
         assert_eq!(v.key_env, "ROBOROCK_KEY");
+        assert_eq!(v.duid, None);
         assert_eq!(v.resolve_key().unwrap(), "0123456789abcdef");
         assert!(config.vacuum("mop").is_err());
 

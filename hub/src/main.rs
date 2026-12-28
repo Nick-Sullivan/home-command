@@ -953,6 +953,7 @@ async fn run_hub(config: &Config, state_dir: &std::path::Path) -> Result<()> {
         ));
         state = state.with_vacuum(hub::api::Vacuum {
             name: vacuum.name.clone(),
+            duid: vacuum.duid.clone(),
             status,
         });
     }

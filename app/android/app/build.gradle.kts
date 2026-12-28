@@ -65,7 +65,7 @@ android {
         // and keeps its own pairing.
         debug {
             applicationIdSuffix = ".dev"
-            manifestPlaceholders["appLabel"] = "Home Command (dev)"
+            manifestPlaceholders["appLabel"] = "dbg: Home Command"
         }
         release {
             signingConfig = if (hasReleaseKeystore) {

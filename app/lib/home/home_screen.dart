@@ -17,6 +17,7 @@ class HomeScreen extends StatefulWidget {
     required this.hub,
     required this.playerFor,
     required this.shortcuts,
+    required this.openRoborock,
     required this.onOpenSettings,
   });
 
@@ -25,6 +26,10 @@ class HomeScreen extends StatefulWidget {
 
   /// Screens the launcher's shortcuts ask for.
   final LaunchShortcuts shortcuts;
+
+  /// Opens the Roborock app, on the vacuum with that ID if there is one; false
+  /// if it isn't installed.
+  final Future<bool> Function(String? duid) openRoborock;
   final VoidCallback onOpenSettings;
 
   @override
@@ -114,7 +119,9 @@ class _HomeScreenState extends State<HomeScreen> {
             key: const ValueKey(('home', 'vacuum')),
             icon: Icons.cleaning_services_outlined,
             label: 'Vacuum',
-            onTap: () => _push(VacuumScreen(hub: widget.hub)),
+            onTap: () => _push(
+              VacuumScreen(hub: widget.hub, openRoborock: widget.openRoborock),
+            ),
           ),
         ],
       ),

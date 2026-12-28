@@ -449,7 +449,7 @@ void main() {
     reply =
         '{"name":"vacuum","online":true,"state":"cleaning","battery":87,'
         '"progress":44,"clean_area_m2":26,"clean_seconds":1620,'
-        '"error":5,"dock_error":38}';
+        '"error":5,"dock_error":38,"duid":"abc123"}';
     expect(
       await hub.vacuum(),
       const Vacuum(
@@ -462,6 +462,7 @@ void main() {
         cleanSeconds: 1620,
         error: 5,
         dockError: 38,
+        duid: 'abc123',
       ),
     );
     expect(asked.path, '/api/vacuum');

@@ -11,7 +11,7 @@ root with the Bash tool.
 The repo is in WSL, which the home network can't reach, so run the real hub as a
 Windows program: use `mise run hub <command>` for every `cargo hub <command>`
 below, and `curl.exe` instead of `curl` for `localhost`. `adb` below means
-`/mnt/c/Users/nickd/AppData/Local/Android/Sdk/platform-tools/adb.exe`; give it
+`Android/Sdk/platform-tools/adb.exe` in Windows' `%LOCALAPPDATA%`; give it
 Windows paths (`wslpath -w`).
 
 Real addresses never go in committed files. The devices' addresses are in the
@@ -129,7 +129,8 @@ Same recipe as `../command_tower`'s verify skill:
 - Package `com.nicksullivan.home_command.dev`; start with
   `adb shell am start -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity`.
 - Screenshot with
-  `adb exec-out screencap -p > shot.png` and Read it. Pixel 3a is 1080x2220.
+  `adb exec-out screencap -p > screenshots/<name>.png` from the repo root
+  (`mkdir -p screenshots`; it's gitignored) and Read it. Link it for the user. Pixel 3a is 1080x2220.
 - Hub address on the emulator: `10.0.2.2:8443`. On a phone on the Wi-Fi:
   the laptop's address, port 8443. Both come from pairing.
 - Expected: the camera list (Alfresco, Shed greyed out); opening one shows
@@ -163,7 +164,9 @@ Same recipe as `../command_tower`'s verify skill:
   started with. Add the emulator's address for the laptop to the link, and
   quote it for adb's remote shell:
   `adb -s emulator-5554 shell "am start -S -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity -d '<link>&addr=10.0.2.2%3A8443'"`.
-  `pm clear com.nicksullivan.home_command.dev` first to start unpaired.
+  To start unpaired, first run
+  `adb -s emulator-5554 shell pm clear com.nicksullivan.home_command.dev`.
+  Always with that `-s`, and never on the phone: it wipes the app's data.
 - `cargo hub phones` lists them, `cargo hub unpair <name>` revokes one: the
   app then shows "This phone isn't paired with the hub." on its next request
   (checked on the emulator 2026-12-12).

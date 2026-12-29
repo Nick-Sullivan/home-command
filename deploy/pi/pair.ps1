@@ -1,9 +1,9 @@
 # Pairs a phone with the hub on the Pi. Run from the repo root:
-#   mise run pair nick-pixel
+#   mise run pair my-pixel
 # It shows a QR code: in Home Command, open Hub and scan it. The code works
 # once, within 10 minutes. Pairing a name again replaces that phone.
 #   mise run pair -List              # the paired phones
-#   mise run pair -Unpair nick-pixel # the hub refuses that phone
+#   mise run pair -Unpair my-pixel # the hub refuses that phone
 # Uses the SSH key prepare-sd.ps1 put on the card, so only this computer can
 # pair phones.
 param(
@@ -19,11 +19,11 @@ $ErrorActionPreference = 'Stop'
 $phone = if ($Unpair) { $Unpair } else { $Name }
 if (-not $List) {
     if (-not $phone) {
-        throw "Name the phone, e.g. mise run pair nick-pixel"
+        throw "Name the phone, e.g. mise run pair my-pixel"
     }
     # It goes into a command line on the Pi.
     if ($phone -notmatch '^[A-Za-z0-9_-]{1,64}$') {
-        throw "Phone name '$phone': use letters, digits, - and _ (e.g. nick-pixel)"
+        throw "Phone name '$phone': use letters, digits, - and _ (e.g. my-pixel)"
     }
 }
 if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) {

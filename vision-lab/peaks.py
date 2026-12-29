@@ -1,5 +1,5 @@
 """Prints the strongest "brighter below" peaks per frame, for debugging the
-edge tracker.   uv run peaks.py day-open-close --from 2 --to 14 --step 0.25
+edge tracker.   mise run lab peaks.py day-open-close --from 2 --to 14 --step 0.25
 """
 
 from __future__ import annotations

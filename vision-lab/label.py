@@ -1,8 +1,8 @@
 """Contact sheets for labelling a recording: one frame every --step seconds,
 each captioned with its time since the start and the opener's state.
 
-    uv run label.py open-close-day            # -> data/open-close-day/sheets/
-    uv run label.py open-close-day --step 0.25 --from 20 --to 40
+    mise run lab label.py open-close-day            # -> data/open-close-day/sheets/
+    mise run lab label.py open-close-day --step 0.25 --from 20 --to 40
 """
 
 from __future__ import annotations

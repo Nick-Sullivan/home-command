@@ -47,7 +47,7 @@ void main() {
           client: MockClient((req) async {
             sent = req;
             return http.Response(
-              '{"name":"nick-pixel","certificate":"BAU=","ca":"Bgc="}',
+              '{"name":"my-pixel","certificate":"BAU=","ca":"Bgc="}',
               200,
             );
           }),
@@ -408,7 +408,7 @@ void main() {
     );
   });
 
-  // Shaped like `hub/tests/api.rs`; not yet checked against a live hub.
+  // Shaped like `hub/tests/api_*.rs`; not yet checked against a live hub.
   test('lights are read; on is null until the plug has been read', () async {
     late Uri asked;
     final hub = HttpHub(

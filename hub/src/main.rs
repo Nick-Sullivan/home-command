@@ -76,7 +76,7 @@ enum Command {
     /// for the phone. The code works once, for 10 minutes. The hub must be
     /// running.
     Pair {
-        /// What the hub calls the phone, e.g. `nick-pixel`. Pairing a name
+        /// What the hub calls the phone, e.g. `my-pixel`. Pairing a name
         /// again replaces that phone.
         name: String,
     },

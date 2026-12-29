@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn host_labels_are_dns_safe() {
-        assert_eq!(dns_label("Nick's Hub!"), "nick-s-hub");
+        assert_eq!(dns_label("Someone's Hub!"), "someone-s-hub");
         assert_eq!(dns_label("!!!"), "home-command-hub");
     }
 

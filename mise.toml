@@ -9,7 +9,7 @@ age = "1.3.2"
 
 [tasks.check]
 description = "Everything that must pass before a push: the hub and the app"
-run = ["mise run config-check", "mise run check-hub", "mise -C app run check"]
+run = ["mise run config-check", "mise run tf:fmt", "mise run check-hub", "mise -C app run check"]
 
 [tasks.check-hub]
 description = "Check the hub and the Pi's status page"
@@ -92,17 +92,35 @@ description = "Send config/hub.toml to a Pi that doesn't have the key"
 raw = true
 run = "bash deploy/windows.sh deploy/pi/push-config.ps1"
 
-[tasks.relay]
-description = "Set up remote access with Terraform; -Plan only shows the changes"
+# Only for this task: CI doesn't need Terraform. The other two use Windows'
+# Terraform, which terraform/remote/main.tf holds to the same version.
+[tasks."tf:fmt"]
+description = "Check the Terraform files' formatting"
+tools = { terraform = "1.5.7" }
+run = "terraform fmt -check -recursive terraform"
+
+[tasks."tf:plan"]
+description = "Show what setting up remote access would change"
+raw = true
+run = "bash deploy/windows.sh terraform/remote/apply.ps1 -Plan"
+
+[tasks."tf:apply"]
+description = "Set up remote access with Terraform; -Local for this laptop's hub"
 raw = true
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 bash deploy/windows.sh terraform/remote/apply.ps1 "$@"
 shopt -s nocasematch
-# Those two leave the Pi's hub.toml as it was.
-[[ " $* " == *" -plan "* || " $* " == *" -local "* ]] || mise run config-encrypt
+# That leaves the Pi's hub.toml as it was.
+[[ " $* " == *" -local "* ]] || mise run config-encrypt
 '''
+
+[tasks.lab]
+description = "Run a vision lab script, e.g. mise run lab label.py <name>"
+raw = true
+dir = "{{config_root}}/vision-lab"
+run = "uv run"
 
 [tasks.pull-clips]
 description = "Fetch the Pi's garage door recordings into vision-lab/data"

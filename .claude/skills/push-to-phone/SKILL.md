@@ -20,7 +20,7 @@ The phone may still have the app under its old name, `com.homecommand.app`,
 paired with the Pi. Never uninstall it unasked.
 
 The repo is in WSL and uses Windows' adb, which isn't on the PATH:
-`/mnt/c/Users/nickd/AppData/Local/Android/Sdk/platform-tools/adb.exe`. The phone's address and
+`Android/Sdk/platform-tools/adb.exe` in Windows' `%LOCALAPPDATA%`. The phone's address and
 ports are personal: never write them into the repo.
 
 ## 1. Connect over Wi-Fi

@@ -45,14 +45,14 @@ user has asked for, and stop at each **checkpoint** to show them the result.
    device volunteering data (the NVR never sent its heartbeats), so poll a
    cheap request and go offline after N failures, with backoff on reconnect.
    Use one watcher per device, not per sub-thing.
-8. **API** in `hub/src/api.rs`, tested in `hub/tests/api.rs` against fakes
+8. **API** in `hub/src/api.rs`, tested in `hub/tests/api_<device>.rs` against fakes
    shaped from real responses. The app talks only to this API.
 9. **App.** Add an interface method on `Hub` (`app/lib/hub/hub.dart`), the
    `HttpHub` implementation with a `MockClient` test, a feature folder
    `app/lib/<feature>/`, and a tile on `app/lib/home/home_screen.dart` (the
    Garage door tile is already there, greyed out). Add a fake to
    `test/widget_test.dart`. Follow the UI rules in CLAUDE.md and screenshot
-   it on the emulator. **Checkpoint.**
+   it on the emulator (into the gitignored `screenshots/`). **Checkpoint.**
 10. **On the phone**, see the verify skill. Check the phone is awake and the
     app is in front before any tap.
 

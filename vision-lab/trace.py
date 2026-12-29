@@ -1,6 +1,6 @@
 """Prints a method's signal over a clip, every --step seconds.
 
-    uv run trace.py day-open-close
+    mise run lab trace.py day-open-close
 """
 
 from __future__ import annotations

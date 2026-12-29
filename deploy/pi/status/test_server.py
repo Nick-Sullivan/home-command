@@ -196,10 +196,15 @@ class Page(unittest.TestCase):
                 "setting_up": setting_up, "sections": [{"title": "Devices", "rows": rows}]}
 
     def test_names_are_escaped(self):
-        page = s.render(self.data("ok", [s.row("<script>", "a&b", s.OK)]))
-        self.assertIn("&lt;script&gt;", page)
+        page = s.render(self.data("ok", [s.row("<script>x", "a&b", s.OK)]))
+        self.assertIn("&lt;script&gt;x", page)
         self.assertIn("a&amp;b", page)
-        self.assertNotIn("<script>", page)
+        self.assertNotIn("<script>x", page)
+
+    def test_the_browser_shows_the_checked_time_in_its_own_timezone(self):
+        page = s.render(self.data("ok", []) | {"checked_at": 1700000000})
+        self.assertIn("<time id='checked'>", page)
+        self.assertIn("new Date(1700000000 * 1000).toLocaleTimeString", page)
 
     def test_the_time_goes_under_the_value(self):
         page = s.render(self.data("ok", [s.row("Read the SD card", "done", s.OK, "11 min ago")]))

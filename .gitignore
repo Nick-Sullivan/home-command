@@ -18,5 +18,8 @@ __pycache__/
 /vision-lab/data/
 /vision-lab/.venv/
 
+# Screenshots Claude takes for me to look at.
+/screenshots/
+
 # What the hub makes itself when run here: its CA key and the paired phones.
 /state/

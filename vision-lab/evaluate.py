@@ -1,7 +1,7 @@
 """Scores methods against the labelled clips.
 
-    uv run evaluate.py                 # every clip with labels.csv
-    uv run evaluate.py dusk-open-close --plot
+    mise run lab evaluate.py                 # every clip with labels.csv
+    mise run lab evaluate.py dusk-open-close --plot
 
 Per clip: the share of frames whose state matches the label (ignoring
 TOLERANCE s either side of each labelled change), how many times the state

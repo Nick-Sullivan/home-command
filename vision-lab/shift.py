@@ -1,7 +1,7 @@
 """Prints the panel shift over a clip: how far the door's pattern moved
 compared with LAG seconds earlier (negative: up), and the correlation.
 
-    uv run shift.py night-open-close --from 4 --to 12
+    mise run lab shift.py night-open-close --from 4 --to 12
 """
 
 from __future__ import annotations

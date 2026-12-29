@@ -52,6 +52,11 @@ run = "cargo build -q -p hub --example relay_harness"
 description = "Everything that must pass before a push"
 depends = ["format", "analyze", "test", "relay-harness", "test-kotlin"]
 
+[tasks.icons]
+description = "Draw the launcher and Play Store icons again"
+tools = { node = "22.21.1" }
+run = "node tool/icon.mjs"
+
 # CI adds --build-name and --build-number; never set them by hand.
 [tasks.build-release]
 description = "Build the app bundle for Google Play"
@@ -68,7 +73,10 @@ description = "Build the .dev app and install it on the connected phone"
 depends = ["build-dev"]
 # WSL goes through Windows adb, which doesn't see ANDROID_SERIAL, so pass it as -s.
 run = '''
-ADB="${ADB:-/mnt/c/Users/nickd/AppData/Local/Android/Sdk/platform-tools/adb.exe}"
+if [ -z "${ADB:-}" ]; then
+  local_app_data=$(cd /mnt/c && cmd.exe /c 'echo %LOCALAPPDATA%' | tr -d '\r')
+  ADB="$(wslpath "$local_app_data")/Android/Sdk/platform-tools/adb.exe"
+fi
 "$ADB" ${ANDROID_SERIAL:+-s "$ANDROID_SERIAL"} install -r "$(wslpath -w build/app/outputs/flutter-apk/app-debug.apk)"
 '''
 run_windows = "%LOCALAPPDATA%\\Android\\Sdk\\platform-tools\\adb.exe install -r build/app/outputs/flutter-apk/app-debug.apk"

@@ -1,7 +1,7 @@
 """Labels how far open the door is while it moves, from its bottom edge.
 
-    uv run percent.py day-open-car-leaves    # -> data/<name>/percent.csv
-    uv run percent.py                        # every clip that has labels
+    mise run lab percent.py day-open-car-leaves    # -> data/<name>/percent.csv
+    mise run lab percent.py                        # every clip that has labels
 
 For each labelled opening or closing, finds the one smooth path the edge (dark
 door above, brighter below) takes between where the door rested before and

@@ -5,7 +5,7 @@
 # Run it with apply.ps1 (it gets the hub's certificates first), not
 # `terraform apply`.
 terraform {
-  required_version = ">= 1.5"
+  required_version = "1.5.7" # as tf:fmt in mise.toml
   required_providers {
     aws = {
       source  = "hashicorp/aws"

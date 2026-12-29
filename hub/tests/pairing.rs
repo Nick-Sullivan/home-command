@@ -166,7 +166,7 @@ async fn without_a_certificate_only_health_answers() {
 async fn a_paired_phone_gets_in_until_it_is_unpaired() {
     let hub = hub("paired").await;
     let key = PhoneKey::new();
-    let cert = paired(&hub, "nick-pixel", &key).await;
+    let cert = paired(&hub, "my-pixel", &key).await;
     assert_eq!(
         pairing::waiting(&hub.dir).unwrap(),
         None,
@@ -180,7 +180,7 @@ async fn a_paired_phone_gets_in_until_it_is_unpaired() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].fingerprint, pairing::fingerprint(&cert));
 
-    assert!(pairing::remove_phone(&hub.dir, "nick-pixel").unwrap());
+    assert!(pairing::remove_phone(&hub.dir, "my-pixel").unwrap());
     // The same connection or a new one: refused from the next request.
     assert_eq!(status(&phone, lights.clone()).await, StatusCode::FORBIDDEN);
     let fresh = client(&hub, Some(key.identity(&cert)));
@@ -191,9 +191,9 @@ async fn a_paired_phone_gets_in_until_it_is_unpaired() {
 async fn pairing_a_name_again_replaces_the_old_phone() {
     let hub = hub("repair").await;
     let old_key = PhoneKey::new();
-    let old = paired(&hub, "nick-pixel", &old_key).await;
+    let old = paired(&hub, "my-pixel", &old_key).await;
     let new_key = PhoneKey::new();
-    let new = paired(&hub, "nick-pixel", &new_key).await;
+    let new = paired(&hub, "my-pixel", &new_key).await;
     let lights = format!("{}/api/lights", hub.url);
     let old_phone = client(&hub, Some(old_key.identity(&old)));
     assert_eq!(

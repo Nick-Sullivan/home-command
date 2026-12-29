@@ -1,4 +1,4 @@
-// Draws the launcher icon and the Play Store icon: `node tool/icon.mjs` (about ten seconds).
+// Draws the launcher icon and the Play Store icon: `mise run icons` (about ten seconds).
 // A small 3D scene (a house standing on a phone) drawn flat: every face gets one of four hand-picked
 // shades, and objects get an ink outline. It fills Android's 108dp adaptive-icon canvas. A launcher shows
 // only the middle 72 units, usually as a circle, so everything that matters stays inside that. The themed
@@ -18,7 +18,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const along = (p, d, t) => [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t];
 const clamp = (v, a = 0, b = 1) => max(a, min(b, v));
 
-// ---- colours: the app's charcoal, off-white and terracotta. [facing up, facing the sun, facing away, in shadow] ----
+// The app's charcoal, off-white and terracotta, each as [facing up, facing the sun, facing away, in shadow].
 const TOP = 0, SUNNY = 1, SHADED = 2, SHADOW = 3;
 const C = Object.fromEntries(Object.entries({
   background: ['#343842', '#343842', '#1f2127', '#22252c'],    // the first is ic_launcher_background in colors.xml
@@ -35,7 +35,7 @@ const C = Object.fromEntries(Object.entries({
   charcoal: ['#4d5261', '#3f4350', '#23262d', '#1f2127'],
 }).map(([name, shades]) => [name, shades.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)))]));
 
-// ---- the scene: x across the phone, y up, z down the phone towards its bottom edge ----
+// In the scene, x is across the phone, y is up, and z is down the phone towards its bottom edge.
 const PHONE = { w: 2.75, d: 5.25, h: 0.68, round: 1, bezel: 0.24 };    // half width, half length, thickness
 const HOUSE = { w: 1.4, d: 1.45, h: 1.35, ridge: 2.65, z: 3 };         // half width, half depth, wall height, ridge height
 const EAVES = 0.34, ROOF = 0.36;                                         // how far the roof sticks out, and its thickness
@@ -50,7 +50,6 @@ const right = [cos(TURN), 0, -sin(TURN)];
 const up = [-sin(TURN) * sin(TILT), cos(TILT), -cos(TURN) * sin(TILT)];
 const forward = [-sin(TURN) * cos(TILT), -sin(TILT), -cos(TURN) * cos(TILT)];
 
-// ---- how far a point is from the nearest object, and which one that is ----
 function box(x, y, z, a, b, c) {
   const X = abs(x) - a, Y = abs(y) - b, Z = abs(z) - c;
   return hypot(max(X, 0), max(Y, 0), max(Z, 0)) + min(max(X, Y, Z), 0);
@@ -75,7 +74,6 @@ function distance(x, y, z) {
   return nearest;
 }
 
-// ---- what each object is made of ----
 function phoneScreen(x, z) {
   const inside = (cx, cz, a, b, round) => rounded(x - cx, z - cz, a, b, round) < 0;
   if (!inside(0, 0, PHONE.w - PHONE.bezel, PHONE.d - PHONE.bezel, 0.78)) return 'bezel';
@@ -106,7 +104,6 @@ function material(name, [x, y, z], n) {
   return name === 'chimney' ? 'wall' : name;
 }
 
-// ---- rays ----
 /** How far a ray goes before it hits something, or -1. */
 function hit(from, dir, far) {
   for (let i = 0, t = 0.05; i < 220 && t < far; i++) {
@@ -169,7 +166,6 @@ function draw() {
   return { picture, shape };
 }
 
-// ---- finishing ----
 /** The square of `span` units in the middle of the canvas, at `size` pixels: RGBA, cut to a circle if `round`. */
 function shot(picture, span, size, round = false) {
   const out = Buffer.alloc(size * size * 4), k = span * SCALE / size, start = (N - span) / 2 * SCALE;

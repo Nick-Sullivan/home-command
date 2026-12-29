@@ -155,8 +155,7 @@ fn channel_titles_sample_in_channel_order() {
     );
 }
 
-// ---- Captured from the real NVR (192.168.1.20, firmware 3.203.0000.0) ----
-
+/// A capture from the real NVR (firmware 3.203.0000.0).
 fn nvr_text(name: &str) -> String {
     String::from_utf8(fixture(&format!("nvr/{name}"))).unwrap()
 }

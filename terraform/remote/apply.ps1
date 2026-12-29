@@ -1,15 +1,15 @@
 # Sets up the relay that reaches the hub from outside the home (AWS IoT
 # Core), then points the hub at it. Run from the repo root:
-#   mise run relay -Plan    # show what would change; changes nothing
-#   mise run relay          # the hub on the Pi (hub.local)
-#   mise run relay -Local   # the hub on this computer (mise run dev)
+#   mise run tf:plan          # show what would change; changes nothing
+#   mise run tf:apply         # the hub on the Pi (hub.local)
+#   mise run tf:apply -Local  # the hub on this computer (mise run dev)
 # Needs the AWS CLI signed in to the account (`aws configure`) and Terraform.
 # State is in the nicks-terraform-states bucket, like the other projects.
 #
 # It asks the hub for its certificates (`hub remote certs`; the keys stay on
 # the hub), writes them to hub.auto.tfvars.json, runs Terraform (which asks
 # before changing anything), and puts the relay's endpoint in
-# config\hub.toml under [remote]. For the Pi, `mise run relay` then encrypts
+# config\hub.toml under [remote]. For the Pi, `mise run tf:apply` then encrypts
 # hub.toml for you to commit and push; without a key this sends it with
 # push-config.ps1.
 # Running it again changes nothing unless something did.
@@ -107,7 +107,7 @@ if ($Local) {
     Write-Host "Restart 'mise run dev' to connect it, then check with: mise run hub remote probe"
 } else {
     if (Test-Path (Join-Path $HOME '.config\homecommand\age.key')) {
-        # `mise run relay` encrypts it next: Windows' mise can't run in a WSL folder.
+        # `mise run tf:apply` encrypts it next: Windows' mise can't run in a WSL folder.
         Write-Host 'If config\hub.toml.age changes, commit and push it, and wait for the Pi to update.'
     } else {
         & (Join-Path $repo 'deploy\pi\push-config.ps1') -Pi $Pi

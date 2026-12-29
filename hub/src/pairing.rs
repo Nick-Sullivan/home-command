@@ -299,7 +299,7 @@ impl PublicKeyData for P256PublicKey {
 /// A paired phone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Phone {
-    /// Given to `hub pair`, e.g. `nick-pixel`.
+    /// Given to `hub pair`, e.g. `my-pixel`.
     pub name: String,
     /// Of its certificate.
     pub fingerprint: String,
@@ -554,7 +554,7 @@ pub fn check_phone_name(name: &str) -> Result<()> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if !ok {
-        bail!("phone name {name:?}: use letters, digits, - and _ (e.g. nick-pixel)");
+        bail!("phone name {name:?}: use letters, digits, - and _ (e.g. my-pixel)");
     }
     Ok(())
 }
@@ -601,8 +601,8 @@ mod tests {
 
     #[test]
     fn phone_names_are_plain() {
-        check_phone_name("nick-pixel_2").unwrap();
-        for bad in ["", "nick pixel", "../x", &"x".repeat(65)] {
+        check_phone_name("my-pixel_2").unwrap();
+        for bad in ["", "my pixel", "../x", &"x".repeat(65)] {
             assert!(check_phone_name(bad).is_err(), "{bad:?}");
         }
     }

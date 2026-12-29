@@ -40,9 +40,8 @@ The pieces:
 - **The relay** (AWS IoT Core, set up with Terraform in `terraform/`) carries
   the app's encrypted connection to the hub when you're away from home. It
   can't read it.
-- **Releases**: pushing to main makes GitHub check, build and release the hub.
-  The Pi installs it by itself and goes back if it doesn't start. A changed app
-  goes to Google Play's internal testing track.
+- **Releases**: the Pi installs new versions of the hub by itself, and goes
+  back if one doesn't start.
 - **`config/hub.toml`** describes the home: its devices, their addresses and
   passwords. Git has only an encrypted copy, `config/hub.toml.age`.
 
@@ -51,8 +50,8 @@ The pieces:
 ### Deploying the relay
 
 ```sh
-mise run relay -Plan    # see what it would create
-mise run relay          # create it and point the hub at it
+mise run tf:plan     # see what it would create
+mise run tf:apply    # create it and point the hub at it
 ```
 
 Both ends keep an outbound connection to IoT Core. The hub logs in with its own relay certificate registered by Terraform. The phone logs in with a certificate from pairing.
@@ -62,9 +61,9 @@ Video doesn't go through the relay, it's setup through the relay and sent via go
 ### Pair or remove a phone
 
 ```sh
-mise run pair nick-pixel         # shows a QR code: in the app, Hub > Scan pairing code
+mise run pair my-pixel           # shows a QR code: in the app, Hub > Scan pairing code
 mise run pair -List              # the paired phones
-mise run pair -Unpair nick-pixel # a lost phone: refused from its next request
+mise run pair -Unpair my-pixel   # a lost phone: refused from its next request
 ```
 
 More: [deploy/README.md](deploy/README.md#pair-a-phone).
@@ -83,22 +82,6 @@ release, and goes back to the old one if the hub won't start with it. Setting
 up the key: [deploy/README.md](deploy/README.md#change-hubtoml). What each device needs, and commands for checking one on its own:
 [docs/devices.md](docs/devices.md).
 
-### Deploy a new hub version
-
-Push to main. If anything the Pi runs has changed since the last release,
-GitHub checks, builds and releases it, with an automatic version like
-`v2026.12.24.31` (the date and the run number). The Pi installs it within a
-minute and [http://hub.local/](http://hub.local/) shows the new version. A
-release that doesn't start is rolled back and never tried again. To install it
-straight away: `mise run update-pi`.
-
-- To roll back, revert the commit on main: that makes a new release.
-- Changes to only the docs, the app or tests don't touch the Pi
-  (`deploy/changed-since-release.sh` decides).
-- hub.toml goes with the code, so a new setting and the code that reads it
-  can be one push. After a revert, `mise run config-decrypt` puts the old
-  hub.toml back on the laptop too.
-
 ### Set up a new hub
 
 Write Raspberry Pi OS Lite to a card, run `mise run prepare-sd D:`,
@@ -114,47 +97,9 @@ put the card in, and watch [http://hub.local/](http://hub.local/) set it up
 2. The hub's log: `ssh admin@hub.local`, then `sudo journalctl -u hub -e`.
 3. One device on its own: the commands in [docs/devices.md](docs/devices.md).
 
-### Running the hub locally
+## Working on it
 
-Run the hub on this laptop against the real devices (stop the Pi's hub
-first, so the app finds only one):
-
-```sh
-mise run dev
-```
-
-That's go2rtc and the hub together; Ctrl+C stops both. [mise](https://mise.jdx.dev)
-installs the tools the tasks need, at the versions CI uses.
-
-The code lives in WSL, but anything that uses the home network runs as a
-Windows program, because WSL can't be reached from it (`deploy/windows.sh`). So
-use `mise run hub <command>` where the docs say `cargo hub <command>`. The first
-run builds the hub with Windows' Rust, which takes a few minutes.
-
-The hub keeps its CA and paired phones in `state/`, so pair with
-`mise run hub pair <name>` here.
-
-Before committing:
-
-```sh
-mise run check
-terraform.exe fmt -check terraform/remote   # `mise run relay -Plan` validates it
-```
-
-`mise run check` is what CI runs, for the hub (`mise run check-hub`) and the app
-(`mise -C app run check`).
-
-The tests run offline, against recorded device traffic in
-`hub/tests/fixtures/` and fake devices on localhost.
-
-To go deeper:
-
-| To understand | Read |
-| --- | --- |
-| The rules and decisions behind the project | `CLAUDE.md` |
-| The app API, every endpoint | the top of `hub/src/api.rs` |
-| Pairing and the certificates | `hub/src/pairing.rs` |
-| Remote access | `hub/src/relay/mod.rs`, `terraform/remote/` |
-| Each device | [docs/devices.md](docs/devices.md), `.claude/skills/add-device/` |
-| The garage door camera sensor | `vision-lab/README.md`, `vision-lab/FINDINGS.md` |
-| The Pi | [deploy/README.md](deploy/README.md) |
+- [docs/development.md](docs/development.md): run it on a laptop, check a
+  change, and find your way around the code.
+- [docs/releasing.md](docs/releasing.md): how a push to main reaches the Pi and
+  Google Play, and how to roll back.

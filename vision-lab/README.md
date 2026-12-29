@@ -2,7 +2,7 @@
 
 Offline experiments on telling the garage door's state (open / closed /
 opening / closing) from the garage camera. Python plus OpenCV, run with
-`uv`; it never ships. The method that won (`motion`, see
+`mise run lab`; it never ships. The method that won (`motion`, see
 [FINDINGS.md](FINDINGS.md)) is ported to the hub (`hub/src/vision/`), and
 `cargo vision-eval` scores that Rust code on the same clips. The Rust code
 is the one that ships, so it's the one to change and score.
@@ -18,15 +18,15 @@ footage of the garage.
 2. Rename the folder by what it shows (`day-open-car-leaves`): clip names are
    committed in `baseline.json`, and a date would tell people when you come
    and go.
-3. Label it: `uv run label.py <name>`, then write `data/<name>/labels.csv`
+3. Label it: `mise run lab label.py <name>`, then write `data/<name>/labels.csv`
    from the sheets (below).
 4. Score the hub's detector on every clip, from the repo root:
    `cargo vision-eval`. If it gets the new clip wrong, change the detector
    (below).
 5. Take the scores into the baseline: `cargo vision-eval --accept`, then
    `cargo test`.
-6. Ship it: commit (with `vision-lab/baseline.json`), then tag a release (`git tag v0.x.y`, `git push --tags`).
-   The Pi installs it within a minute.
+6. Ship it: commit (with `vision-lab/baseline.json`) and push to main. The
+   Pi installs it by itself ([docs/releasing.md](../docs/releasing.md)).
 
 ## Changing the detector
 
@@ -101,20 +101,19 @@ and let it settle for about 10 s before stopping.
 ## Label
 
 ```sh
-cd vision-lab
-uv run label.py <name>          # contact sheets in data/<name>/sheets/
+mise run lab label.py <name>          # contact sheets in data/<name>/sheets/
 ```
 
 A frame every 0.5 s, captioned with the time since the start and what the
-opener said. `uv run explore.py <name>` draws `data/<name>/kymo.png`: a
+opener said. `mise run lab explore.py <name>` draws `data/<name>/kymo.png`: a
 vertical strip through the door over time, where the door's edges and seams
-show as lines. `uv run trace.py <name>` prints a method's signal over time.
+show as lines. `mise run lab trace.py <name>` prints a method's signal over time.
 
 ## Evaluate
 
 ```sh
-uv run evaluate.py --plot                    # every method, every clip with labels.csv
-uv run evaluate.py night-open-close --method combined
+mise run lab evaluate.py --plot                    # every method, every clip with labels.csv
+mise run lab evaluate.py night-open-close --method combined
 ```
 
 Scores each clip against its labels: the share of frames in the right state,
@@ -138,17 +137,17 @@ Methods (in `methods.py` and `evaluate.py`):
   going while panel shift is weak near the top. Meross "closed" resets the
   travel. Uses the same guard and alignment as `robust`.
 
-Debugging: `uv run peaks.py <name> --from 2 --to 14` prints the edge
-candidates per frame; `uv run shift.py <name> --from 4 --to 12` prints the
-panel shift; `uv run align.py <name>` prints the camera offset.
+Debugging: `mise run lab peaks.py <name> --from 2 --to 14` prints the edge
+candidates per frame; `mise run lab shift.py <name> --from 4 --to 12` prints the
+panel shift; `mise run lab align.py <name>` prints the camera offset.
 
 Labels are read from the kymograph and checked at 0.25 s on the sheets
 (`label.py --step 0.25 --from ... --to ...`) where a move starts slowly: the
 kymograph alone put the night clip's start a second late.
 
-To check labels by eye, `uv run view.py <name>` writes
+To check labels by eye, `mise run lab view.py <name>` writes
 `data/<name>/labelled.mp4`: the clip with the label, the live detector's state
-and the sensor under the picture. Run `uv run percent.py <name>` first to
+and the sensor under the picture. Run `mise run lab percent.py <name>` first to
 label how far open the door is while it moves, measured from its bottom edge;
 the video then shows that too, with a yellow line at the edge. After dark the
 edge is faint, so it's looked for near the opener's usual timing: trust those

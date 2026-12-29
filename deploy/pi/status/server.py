@@ -94,9 +94,6 @@ def size(n):
         n /= 1024
 
 
-# --- Parsers: pure, tested on sample text in test_server.py ---------------
-
-
 def parse_progress(text):
     """The latest entry per step from the progress file (JSON lines)."""
     steps = {}
@@ -167,9 +164,6 @@ def parse_systemctl_show(text):
         if "Id" in props:
             units[props["Id"]] = props
     return units
-
-
-# --- Sections -----------------------------------------------------------------
 
 
 def age(entry, now, boot=None, uptime=None):
@@ -377,8 +371,6 @@ def collect():
     }
 
 
-# --- Page -------------------------------------------------------------------
-
 STYLE = """
 :root{color-scheme:light dark;--bg:#f6f7f9;--panel:#fff;--text:#1d2129;--muted:#667085;
 --line:#e4e7ec;--ok:#12805c;--warn:#b54708;--bad:#c4320a;--info:#475467}
@@ -453,12 +445,15 @@ def render(data):
                        for r in s["rows"])
         out.append(f"<section class='panel'><h2>{esc(s['title'])}</h2>{rows}</section>")
     checked = time.strftime("%H:%M:%S", time.localtime(data["checked_at"]))
-    out.append(f"</div><footer><span>Checked {checked} · refreshes every {refresh}s</span>"
+    # The Pi's timezone isn't set, so the browser puts the time in its own.
+    out.append(f"</div><footer><span>Checked <time id='checked'>{checked}</time>"
+               f" · refreshes every {refresh}s</span>"
+               "<script>document.getElementById('checked').textContent = "
+               f"new Date({int(data['checked_at'])} * 1000)"
+               ".toLocaleTimeString('en-GB')</script>"
                "<a href='/status.json'>JSON</a></footer></main></body></html>")
     return "".join(out)
 
-
-# --- Server -----------------------------------------------------------------
 
 _latest = None
 _ready = threading.Event()

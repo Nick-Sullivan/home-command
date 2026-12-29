@@ -1,6 +1,6 @@
 """Diagnostics: what a vertical strip through the door looks like over time.
 
-    uv run explore.py day-open-close [--x0 180 --x1 260]
+    mise run lab explore.py day-open-close [--x0 180 --x1 260]
 
 Writes data/<name>/kymo.png: time runs left to right. Panels:
   raw       the strip's row means as recorded (exposure swings and all)

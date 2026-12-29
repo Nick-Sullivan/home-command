@@ -1,7 +1,7 @@
 """Camera alignment: how far the picture has moved since a reference frame,
 measured on parts that never move (the side walls and the door tracks).
 
-    uv run align.py night-bump          # offset over time, every 0.5 s
+    mise run lab align.py night-bump          # offset over time, every 0.5 s
 """
 
 from __future__ import annotations

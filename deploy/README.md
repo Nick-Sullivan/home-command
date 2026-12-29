@@ -29,7 +29,7 @@ go2rtc on your laptop, if they're running, so the app finds only the Pi.
 The hub answers only phones it has paired with. From the repo root:
 
 ```sh
-mise run pair nick-pixel
+mise run pair my-pixel
 ```
 
 It shows a QR code. In Home Command, open **Hub** and tap **Scan pairing
@@ -39,7 +39,7 @@ changes, pair again the same way.
 
 ```sh
 mise run pair -List              # the paired phones
-mise run pair -Unpair nick-pixel # e.g. a lost phone: refused from now on
+mise run pair -Unpair my-pixel # e.g. a lost phone: refused from now on
 ```
 
 Only the computer that prepared the card can pair phones (it uses the SSH
@@ -86,7 +86,7 @@ To change the Wi-Fi, set the card up again from step 1.
 
 ## Release a new version
 
-Push to main: see [the main README](../README.md#deploy-a-new-hub-version). A new
+Push to main: see [docs/releasing.md](../docs/releasing.md). A new
 Pi installs the latest release.
 
 The Pi checks for a new release every minute. To install it now, once

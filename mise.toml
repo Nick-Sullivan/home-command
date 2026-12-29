@@ -46,6 +46,12 @@ run_windows = "wsl bash deploy/pi/test_update.sh"
 description = "Build the hub as the Pi runs it (CI does this on ARM)"
 run = "cargo build --release -p hub"
 
+# The tasks below run Windows programs from WSL: see deploy/windows.sh.
+[tasks.hub]
+description = "Run a hub command on this laptop, e.g. mise run hub pair <name>"
+raw = true
+run = "bash deploy/windows.sh hub"
+
 [tasks.dev]
 description = "Run the hub and go2rtc on this laptop, with config/hub.toml"
 depends = ["dev-go2rtc", "dev-hub"]
@@ -53,14 +59,57 @@ depends = ["dev-go2rtc", "dev-hub"]
 [tasks.dev-go2rtc]
 hide = true
 run = [
-  "cargo hub go2rtc-config --output config/go2rtc.streams.json",
-  "tools/go2rtc -c config/go2rtc.yaml -c config/go2rtc.streams.json",
-]
-run_windows = [
-  "cargo hub go2rtc-config --output config/go2rtc.streams.json",
-  "tools\\go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json",
+  "bash deploy/windows.sh hub go2rtc-config --output config/go2rtc.streams.json",
+  "tools/go2rtc.exe -c config/go2rtc.yaml -c config/go2rtc.streams.json",
 ]
 
 [tasks.dev-hub]
 hide = true
-run = "cargo hub run"
+run = "bash deploy/windows.sh hub run"
+
+[tasks.pair]
+description = "Pair a phone with the Pi's hub: <name>, -List or -Unpair <name>"
+raw = true
+run = "bash deploy/windows.sh deploy/pi/pair.ps1"
+
+[tasks.update-pi]
+description = "Make the Pi install the newest release now"
+raw = true
+run = "bash deploy/windows.sh deploy/pi/update-now.ps1"
+
+[tasks.prepare-sd]
+description = "Prepare a flashed SD card for the Pi, e.g. mise run prepare-sd D:"
+raw = true
+run = "bash deploy/windows.sh deploy/pi/prepare-sd.ps1"
+
+[tasks.push-key]
+description = "Give the Pi the key to config/hub.toml.age"
+raw = true
+run = "bash deploy/windows.sh deploy/pi/push-key.ps1"
+
+[tasks.push-config]
+description = "Send config/hub.toml to a Pi that doesn't have the key"
+raw = true
+run = "bash deploy/windows.sh deploy/pi/push-config.ps1"
+
+[tasks.relay]
+description = "Set up remote access with Terraform; -Plan only shows the changes"
+raw = true
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+bash deploy/windows.sh terraform/remote/apply.ps1 "$@"
+shopt -s nocasematch
+# Those two leave the Pi's hub.toml as it was.
+[[ " $* " == *" -plan "* || " $* " == *" -local "* ]] || mise run config-encrypt
+'''
+
+[tasks.pull-clips]
+description = "Fetch the Pi's garage door recordings into vision-lab/data"
+raw = true
+run = "bash deploy/windows.sh vision-lab/pull.ps1"
+
+[tasks.record-clip]
+description = "Record the garage camera for the vision lab: <name>"
+raw = true
+run = "bash deploy/windows.sh vision-lab/record.ps1"

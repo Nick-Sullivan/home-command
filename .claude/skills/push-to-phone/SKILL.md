@@ -12,15 +12,15 @@ own pairing. `adb install -r` keeps that pairing.
 
 **It pairs with the hub on this laptop (`mise run dev`), never the Pi's**
 (docs/deployment-rules.md). The first time, with that running, the user scans the
-code from `cargo hub pair <name>`. It works at home only: the relay belongs to
+code from `mise run hub pair <name>`. It works at home only: the relay belongs to
 the Pi's hub. With the real `config/hub.toml` it still moves the real door,
 which the user is fine with; Claude never presses it.
 
 The phone may still have the app under its old name, `com.homecommand.app`,
 paired with the Pi. Never uninstall it unasked.
 
-adb is at `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` (not on PATH).
-In Git Bash, `export MSYS_NO_PATHCONV=1` first. The phone's address and
+The repo is in WSL and uses Windows' adb, which isn't on the PATH:
+`/mnt/c/Users/nickd/AppData/Local/Android/Sdk/platform-tools/adb.exe`. The phone's address and
 ports are personal: never write them into the repo.
 
 ## 1. Connect over Wi-Fi
@@ -45,7 +45,7 @@ using the phone's serial from `adb devices` (`<ip>:<port>`, or
 
 ## 2. Build and install
 
-With `mise run check` already green, from the repo root in Git Bash:
+With `mise run check` already green, from the repo root:
 
 ```bash
 ANDROID_SERIAL=<serial> mise -C app run push-to-phone
@@ -55,23 +55,23 @@ It builds `app/build/app/outputs/flutter-apk/app-debug.apk` and installs it with
 `adb install -r`.
 
 - `Success` is what you want. Check with
-  `adb -s <serial> shell dumpsys package com.nicksullivan.home_command.dev | findstr lastUpdateTime`.
+  `adb -s <serial> shell dumpsys package com.nicksullivan.home_command.dev | grep lastUpdateTime`.
 - `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means the app on the phone was signed
   with another machine's debug key. Only uninstalling fixes that, and it wipes
   the pairing. Stop and ask the user before uninstalling. Afterwards they
-  pair again (Hub → Scan pairing code, with `cargo hub pair <name>` on
+  pair again (Hub → Scan pairing code, with `mise run hub pair <name>` on
   the laptop).
 - Never `pm clear` or uninstall to get past an error: both unpair the phone.
 
 ## 3. Start it (optional)
 
-```powershell
+```bash
 adb -s <serial> shell am start -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity
 ```
 
 The user checks the new build themselves. Claude doesn't need to tap
 anything. If taps are needed, first check that the phone is awake and Home
-Command is in front (`dumpsys window | findstr mCurrentFocus`; taps once went
+Command is in front (`dumpsys window | grep mCurrentFocus`; taps once went
 into Firefox). Never tap the garage door's button: only the user moves the
 door.
 

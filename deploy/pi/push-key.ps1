@@ -1,7 +1,7 @@
 # Puts the key for config\hub.toml.age on the Pi, so its updater can read the
 # config in each release. Needed once per Pi (prepare-sd.ps1 does it for a new
 # card). Run from the repo root, after `mise run config-encrypt`:
-#   .\deploy\pi\push-key.ps1
+#   mise run push-key
 # It first checks that the key opens this repo's hub.toml.age on the Pi, and
 # says whether that's the config the Pi is using now. It changes nothing else.
 param(
@@ -10,7 +10,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+# ProviderPath: in a WSL folder, the plain path has a prefix scp can't read.
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $key = Join-Path $HOME '.config\homecommand\age.key'
 $encrypted = Join-Path $repo 'config\hub.toml.age'
 foreach ($file in $key, $encrypted) {

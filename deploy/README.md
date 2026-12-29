@@ -12,9 +12,9 @@
 1. Open **Raspberry Pi Imager** and choose **Raspberry Pi OS Lite (64-bit)**.
    When it offers customisation settings, choose **No**. Write the card.
 2. Take the card out and plug it back in. A drive called `bootfs` appears
-   (say `D:`). From the repo root in Windows Terminal, run:
-   ```powershell
-   .\deploy\pi\prepare-sd.ps1 D:
+   (say `D:`). From the repo root in WSL, run:
+   ```sh
+   mise run prepare-sd D:
    ```
    Pick your Wi-Fi from the list, then give its password and your country.
 3. Put the card in the Pi and power it on.
@@ -28,8 +28,8 @@ go2rtc on your laptop, if they're running, so the app finds only the Pi.
 
 The hub answers only phones it has paired with. From the repo root:
 
-```powershell
-.\deploy\pi\pair.ps1 nick-pixel
+```sh
+mise run pair nick-pixel
 ```
 
 It shows a QR code. In Home Command, open **Hub** and tap **Scan pairing
@@ -37,9 +37,9 @@ code**. The code works once, within 10 minutes; the script says when the
 phone has paired. Pairing the same name again replaces that phone. If the Pi's address
 changes, pair again the same way.
 
-```powershell
-.\deploy\pi\pair.ps1 -List              # the paired phones
-.\deploy\pi\pair.ps1 -Unpair nick-pixel # e.g. a lost phone: refused from now on
+```sh
+mise run pair -List              # the paired phones
+mise run pair -Unpair nick-pixel # e.g. a lost phone: refused from now on
 ```
 
 Only the computer that prepared the card can pair phones (it uses the SSH
@@ -52,7 +52,7 @@ phone pairs again.
 `config/hub.toml` holds passwords, so git has only an encrypted copy,
 `config/hub.toml.age`. After editing `config/hub.toml`:
 
-```powershell
+```sh
 mise run config-encrypt
 ```
 
@@ -66,7 +66,7 @@ One key opens the file. The first `config-encrypt` makes it, in
 `%USERPROFILE%\.config\homecommand\age.key`. **Save a copy in your password
 manager:** without it, a new laptop can't read the file.
 
-- **A Pi that's already running** needs the key once: `.\deploy\pi\push-key.ps1`.
+- **A Pi that's already running** needs the key once: `mise run push-key`.
   `prepare-sd.ps1` puts it on new cards.
 - **A new laptop:** put the key back in that folder, then
   `mise run config-decrypt`.
@@ -78,8 +78,8 @@ manager:** without it, a new laptop can't read the file.
 If your releases don't carry your hub.toml (say they come from someone else's
 repo), send it to the Pi directly. The Pi makes the same checks:
 
-```powershell
-.\deploy\pi\push-config.ps1
+```sh
+mise run push-config
 ```
 
 To change the Wi-Fi, set the card up again from step 1.
@@ -92,8 +92,8 @@ Pi installs the latest release.
 The Pi checks for a new release every minute. To install it now, once
 the release has been published (the repo's Actions tab shows the build):
 
-```powershell
-.\deploy\pi\update-now.ps1
+```sh
+mise run update-pi
 ```
 
 It runs the same updater, so a release that doesn't start is still rolled
@@ -106,7 +106,7 @@ Open **http://hub.local/**. Anything wrong is listed at the top under
 
 For more detail, log in from the laptop that prepared the card:
 
-```powershell
+```sh
 ssh admin@hub.local
 sudo journalctl -u hub -e     # the hub's log
 ```

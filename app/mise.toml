@@ -66,5 +66,9 @@ run = "flutter build apk --debug"
 [tasks.push-to-phone]
 description = "Build the .dev app and install it on the connected phone"
 depends = ["build-dev"]
-run = "adb install -r build/app/outputs/flutter-apk/app-debug.apk"
+# WSL goes through Windows adb, which doesn't see ANDROID_SERIAL, so pass it as -s.
+run = '''
+ADB="${ADB:-/mnt/c/Users/nickd/AppData/Local/Android/Sdk/platform-tools/adb.exe}"
+"$ADB" ${ANDROID_SERIAL:+-s "$ANDROID_SERIAL"} install -r "$(wslpath -w build/app/outputs/flutter-apk/app-debug.apk)"
+'''
 run_windows = "%LOCALAPPDATA%\\Android\\Sdk\\platform-tools\\adb.exe install -r build/app/outputs/flutter-apk/app-debug.apk"

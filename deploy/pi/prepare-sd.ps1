@@ -1,6 +1,6 @@
 # Prepares a freshly flashed Raspberry Pi OS card to become the hub. Run from
 # the repo root, with the card's boot partition (the "bootfs" drive):
-#   .\deploy\pi\prepare-sd.ps1 E:
+#   mise run prepare-sd E:
 # Asks for the Wi-Fi, then writes cloud-init's first-boot files and
 # config\hub.toml onto the boot partition. The Pi's first boot moves hub.toml
 # off it again (firstboot.sh).
@@ -15,7 +15,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+# ProviderPath: in a WSL folder, the plain path has a prefix scp can't read.
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $Boot = $Boot.TrimEnd('\', '/')
 if ($Boot -match '^[A-Za-z]:?$') { $Boot = $Boot.Substring(0, 1) + ':' }
 if (-not (Test-Path "$Boot\config.txt") -or -not (Test-Path "$Boot\cmdline.txt")) {

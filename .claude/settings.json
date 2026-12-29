@@ -1,0 +1,28 @@
+{
+  "autoMemoryEnabled": false,
+  "disableClaudeAiConnectors": true,
+  "permissions": {
+    "allow": [
+      "Read(~/wslprojects/golden-rules/feedback/**)",
+      "Edit(~/wslprojects/golden-rules/feedback/**)"
+    ],
+    "ask": [
+      "Bash(git commit *)",
+      "Bash(git -C * commit *)",
+      "Bash(git push *)",
+      "Bash(git -C * push *)",
+      "Bash(git tag *)",
+      "Bash(git -C * tag *)",
+      "Bash(terraform apply *)",
+      "Bash(terraform destroy *)",
+      "Bash(terraform -chdir=* apply *)",
+      "Bash(terraform -chdir=* destroy *)",
+      "Bash(mise run deploy *)",
+      "Bash(/home/nick/.local/bin/mise run deploy *)",
+      "Bash(mise run tf:apply *)",
+      "Bash(mise run tf:destroy *)",
+      "Bash(/home/nick/.local/bin/mise run tf:apply *)",
+      "Bash(/home/nick/.local/bin/mise run tf:destroy *)"
+    ]
+  }
+}

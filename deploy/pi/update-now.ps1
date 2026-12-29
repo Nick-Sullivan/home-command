@@ -1,6 +1,6 @@
 # Makes the Pi install the newest release now, instead of within a minute.
 # Run from the repo root after your push has been released:
-#   .\deploy\pi\update-now.ps1
+#   mise run update-pi
 # It runs the same updater as the timer (deploy/pi/update.sh), so a release
 # that doesn't start is rolled back just the same.
 param(

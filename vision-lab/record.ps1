@@ -1,7 +1,7 @@
 # Records the garage camera while you open and close the door, for the
 # vision lab (see vision-lab/README.md). Run from the repo root:
-#   .\vision-lab\record.ps1 open-close-day
-#   .\vision-lab\record.ps1 idle-dusk -Seconds 3600
+#   mise run record-clip open-close-day
+#   mise run record-clip idle-dusk -Seconds 3600
 # Ctrl+C stops it early; what was recorded so far is kept.
 #
 # Saves to vision-lab\data\<name>\ (gitignored: it's footage of your garage):
@@ -30,7 +30,8 @@ if (Test-Path $out) { throw "$out already exists: pick another name" }
 Write-Host 'Building the hub...'
 cargo build -q -p hub
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-$hub = Join-Path $root 'target\debug\hub.exe'
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+$hub = Join-Path $target 'debug\hub.exe'
 
 # The camera's RTSP address, from the same generator go2rtc uses. It holds
 # the password, so it's only kept in memory and never printed.

@@ -1,6 +1,6 @@
 # Fetches the clips the hub recorded when the garage door moved, for the
 # vision lab (see vision-lab/README.md). Run from the repo root:
-#   .\vision-lab\pull.ps1
+#   mise run pull-clips
 # Each goes in vision-lab\data\<when it starts, local time>\ (gitignored:
 # it's footage of your garage). Clips are deleted from the Pi once they're
 # checked here. Uses the SSH key prepare-sd.ps1 put on the card.

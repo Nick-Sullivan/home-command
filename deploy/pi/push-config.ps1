@@ -2,7 +2,7 @@
 # repo root after changing hub.toml. Only for a Pi without the key to
 # config\hub.toml.age; with it, hub.toml comes with each release (see
 # deploy\README.md):
-#   .\deploy\pi\push-config.ps1
+#   mise run push-config
 # Uses the SSH key prepare-sd.ps1 put on the card. On the Pi,
 # apply-config.sh checks the hub can read the file first, and puts the old
 # one back if the hub doesn't start with it.
@@ -12,7 +12,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+# ProviderPath: in a WSL folder, the plain path has a prefix scp can't read.
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $hubToml = Join-Path $repo 'config\hub.toml'
 if (-not (Test-Path $hubToml)) {
     throw "config\hub.toml is missing (see deploy\README.md)"

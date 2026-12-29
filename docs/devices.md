@@ -12,6 +12,9 @@ How a driver was worked out, its quirks, and how to add a new device are in
 `.claude/skills/add-device/SKILL.md`. Checking against the real hardware from
 this laptop is in `.claude/skills/verify/SKILL.md`.
 
+In WSL, use `mise run hub <command>` for each `cargo hub <command>` below: it runs
+as a Windows program, on the home network.
+
 ## Cameras: Dahua NVR
 
 All cameras are channels on the NVR (`[[dahua]]`, with `[dahua.cameras]`

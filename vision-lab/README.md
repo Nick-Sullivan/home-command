@@ -12,8 +12,8 @@ footage of the garage.
 
 ## Adding a video
 
-1. Get it: `.\vision-lab\pull.ps1` fetches what the hub recorded by itself
-   (below). Or record one: `.\vision-lab\record.ps1 <name>`; you move the
+1. Get it: `mise run pull-clips` fetches what the hub recorded by itself
+   (below). Or record one: `mise run record-clip <name>`; you move the
    door from the app.
 2. Rename the folder by what it shows (`day-open-car-leaves`): clip names are
    committed in `baseline.json`, and a date would tell people when you come
@@ -62,8 +62,8 @@ sensor changes. A clip starts a minute before that and ends once the door has
 been still for 30 s, or at `record_minutes`. The hub keeps up to 500 MB and
 deletes the oldest first (`hub/src/vision/record.rs`).
 
-```powershell
-.\vision-lab\pull.ps1          # to data/<start, local time>/, then deletes them from the Pi
+```sh
+mise run pull-clips          # to data/<start, local time>/, then deletes them from the Pi
 ```
 
 They hold the substream only, `meross.csv` (a reading every 5 s) and
@@ -74,11 +74,11 @@ too. Clips without a `labels.csv` aren't scored.
 
 ## Record
 
-From the repo root, in Windows Terminal:
+From the repo root, in WSL:
 
-```powershell
-.\vision-lab\record.ps1 <name>                 # 3 minutes; Ctrl+C stops early
-.\vision-lab\record.ps1 <name> -Seconds 3600   # long idle runs
+```sh
+mise run record-clip <name>                 # 3 minutes; Ctrl+C stops early
+mise run record-clip <name> -Seconds 3600   # long idle runs
 ```
 
 It records the camera's substream and main stream (video copied, every frame
@@ -100,7 +100,7 @@ and let it settle for about 10 s before stopping.
 
 ## Label
 
-```powershell
+```sh
 cd vision-lab
 uv run label.py <name>          # contact sheets in data/<name>/sheets/
 ```
@@ -112,7 +112,7 @@ show as lines. `uv run trace.py <name>` prints a method's signal over time.
 
 ## Evaluate
 
-```powershell
+```sh
 uv run evaluate.py --plot                    # every method, every clip with labels.csv
 uv run evaluate.py night-open-close --method combined
 ```

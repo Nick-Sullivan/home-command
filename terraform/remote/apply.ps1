@@ -1,16 +1,17 @@
 # Sets up the relay that reaches the hub from outside the home (AWS IoT
 # Core), then points the hub at it. Run from the repo root:
-#   .\terraform\remote\apply.ps1 -Plan    # show what would change; changes nothing
-#   .\terraform\remote\apply.ps1          # the hub on the Pi (hub.local)
-#   .\terraform\remote\apply.ps1 -Local   # the hub on this computer (cargo hub run)
+#   mise run relay -Plan    # show what would change; changes nothing
+#   mise run relay          # the hub on the Pi (hub.local)
+#   mise run relay -Local   # the hub on this computer (mise run dev)
 # Needs the AWS CLI signed in to the account (`aws configure`) and Terraform.
 # State is in the nicks-terraform-states bucket, like the other projects.
 #
 # It asks the hub for its certificates (`hub remote certs`; the keys stay on
 # the hub), writes them to hub.auto.tfvars.json, runs Terraform (which asks
 # before changing anything), and puts the relay's endpoint in
-# config\hub.toml under [remote]. For the Pi it then encrypts hub.toml for you
-# to commit and push, or without a key sends it with push-config.ps1.
+# config\hub.toml under [remote]. For the Pi, `mise run relay` then encrypts
+# hub.toml for you to commit and push; without a key this sends it with
+# push-config.ps1.
 # Running it again changes nothing unless something did.
 param(
     # Show Terraform's plan and stop.
@@ -23,7 +24,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $here = $PSScriptRoot
-$repo = Resolve-Path (Join-Path $here '..\..')
+# ProviderPath: in a WSL folder, the plain path has a prefix scp can't read.
+$repo = (Resolve-Path (Join-Path $here '..\..')).ProviderPath
 $region = 'ap-southeast-2'
 $hubToml = Join-Path $repo 'config\hub.toml'
 
@@ -102,12 +104,11 @@ if ($toml -match '(?m)^\[remote\]') {
 Write-Host "config\hub.toml: [remote] endpoint = $endpoint"
 
 if ($Local) {
-    Write-Host "Restart 'cargo hub run' to connect it, then check with: cargo hub remote probe"
+    Write-Host "Restart 'mise run dev' to connect it, then check with: mise run hub remote probe"
 } else {
     if (Test-Path (Join-Path $HOME '.config\homecommand\age.key')) {
-        & mise -C $repo run config-encrypt
-        if ($LASTEXITCODE -ne 0) { exit 1 }
-        Write-Host 'If config\hub.toml.age changed, commit and push it, and wait for the Pi to update.'
+        # `mise run relay` encrypts it next: Windows' mise can't run in a WSL folder.
+        Write-Host 'If config\hub.toml.age changes, commit and push it, and wait for the Pi to update.'
     } else {
         & (Join-Path $repo 'deploy\pi\push-config.ps1') -Pi $Pi
         if ($LASTEXITCODE -ne 0) { exit 1 }

@@ -50,9 +50,9 @@ The pieces:
 
 ### Deploying the relay
 
-```powershell
-.\terraform\remote\apply.ps1 -Plan    # see what it would create
-.\terraform\remote\apply.ps1          # create it and point the hub at it
+```sh
+mise run relay -Plan    # see what it would create
+mise run relay          # create it and point the hub at it
 ```
 
 Both ends keep an outbound connection to IoT Core. The hub logs in with its own relay certificate registered by Terraform. The phone logs in with a certificate from pairing.
@@ -61,10 +61,10 @@ Video doesn't go through the relay, it's setup through the relay and sent via go
 
 ### Pair or remove a phone
 
-```powershell
-.\deploy\pi\pair.ps1 nick-pixel         # shows a QR code: in the app, Hub > Scan pairing code
-.\deploy\pi\pair.ps1 -List              # the paired phones
-.\deploy\pi\pair.ps1 -Unpair nick-pixel # a lost phone: refused from its next request
+```sh
+mise run pair nick-pixel         # shows a QR code: in the app, Hub > Scan pairing code
+mise run pair -List              # the paired phones
+mise run pair -Unpair nick-pixel # a lost phone: refused from its next request
 ```
 
 More: [deploy/README.md](deploy/README.md#pair-a-phone).
@@ -74,7 +74,7 @@ More: [deploy/README.md](deploy/README.md#pair-a-phone).
 Edit `config/hub.toml` (every option is explained in
 `config/hub.example.toml`), then encrypt it:
 
-```powershell
+```sh
 mise run config-encrypt
 ```
 
@@ -90,7 +90,7 @@ GitHub checks, builds and releases it, with an automatic version like
 `v2026.12.24.31` (the date and the run number). The Pi installs it within a
 minute and [http://hub.local/](http://hub.local/) shows the new version. A
 release that doesn't start is rolled back and never tried again. To install it
-straight away: `.\deploy\pi\update-now.ps1`.
+straight away: `mise run update-pi`.
 
 - To roll back, revert the commit on main: that makes a new release.
 - Changes to only the docs, the app or tests don't touch the Pi
@@ -101,7 +101,7 @@ straight away: `.\deploy\pi\update-now.ps1`.
 
 ### Set up a new hub
 
-Write Raspberry Pi OS Lite to a card, run `.\deploy\pi\prepare-sd.ps1 D:`,
+Write Raspberry Pi OS Lite to a card, run `mise run prepare-sd D:`,
 put the card in, and watch [http://hub.local/](http://hub.local/) set it up
 (10 to 15 minutes). Then pair your phones again. Step by step:
 [deploy/README.md](deploy/README.md).
@@ -126,14 +126,19 @@ mise run dev
 That's go2rtc and the hub together; Ctrl+C stops both. [mise](https://mise.jdx.dev)
 installs the tools the tasks need, at the versions CI uses.
 
-`cargo hub` is `cargo run -q -p hub --`. The hub keeps its CA and paired
-phones in `state/`, so pair with `cargo hub pair <name>` here.
+The code lives in WSL, but anything that uses the home network runs as a
+Windows program, because WSL can't be reached from it (`deploy/windows.sh`). So
+use `mise run hub <command>` where the docs say `cargo hub <command>`. The first
+run builds the hub with Windows' Rust, which takes a few minutes.
+
+The hub keeps its CA and paired phones in `state/`, so pair with
+`mise run hub pair <name>` here.
 
 Before committing:
 
 ```sh
 mise run check
-(cd terraform/remote && terraform fmt -check && terraform validate)
+terraform.exe fmt -check terraform/remote   # `mise run relay -Plan` validates it
 ```
 
 `mise run check` is what CI runs, for the hub (`mise run check-hub`) and the app

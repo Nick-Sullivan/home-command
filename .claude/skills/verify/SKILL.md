@@ -8,9 +8,15 @@ description: How to check the hub against real devices on the LAN from this lapt
 The real surface is the laptop on the home LAN. Run everything from the repo
 root with the Bash tool.
 
+The repo is in WSL, which the home network can't reach, so run the real hub as a
+Windows program: use `mise run hub <command>` for every `cargo hub <command>`
+below, and `curl.exe` instead of `curl` for `localhost`. `adb` below means
+`/mnt/c/Users/nickd/AppData/Local/Android/Sdk/platform-tools/adb.exe`; give it
+Windows paths (`wslpath -w`).
+
 Real addresses never go in committed files. The devices' addresses are in the
 gitignored `config/hub.toml` (`host = ...`); the laptop's comes from
-`ipconfig`; ask the user for the phone's. Addresses in this skill and the
+`ipconfig.exe`; ask the user for the phone's. Addresses in this skill and the
 tests are placeholders on `192.168.1.x`.
 
 ## Starting everything from a fresh session
@@ -115,15 +121,14 @@ regardless.
 ## The app on the emulator
 Same recipe as `../command_tower`'s verify skill:
 - `flutter emulators --launch Pixel_3a_API_34_extension_level_7_x86_64`,
-  wait for `adb shell getprop sys.boot_completed` → 1. adb is at
-  `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` (not on PATH); check
+  wait for `adb shell getprop sys.boot_completed` → 1. Check
   `adb devices` before launching another emulator.
 - `mise -C app run build-dev`, then from `app/`
   `adb install -r build/app/outputs/flutter-apk/app-debug.apk` (`-r` keeps the
   saved hub address).
 - Package `com.nicksullivan.home_command.dev`; start with
   `adb shell am start -n com.nicksullivan.home_command.dev/com.homecommand.app.MainActivity`.
-- Use the Bash tool with `export MSYS_NO_PATHCONV=1`. Screenshot with
+- Screenshot with
   `adb exec-out screencap -p > shot.png` and Read it. Pixel 3a is 1080x2220.
 - Hub address on the emulator: `10.0.2.2:8443`. On a phone on the Wi-Fi:
   the laptop's address, port 8443. Both come from pairing.
@@ -164,4 +169,4 @@ Same recipe as `../command_tower`'s verify skill:
   (checked on the emulator 2026-12-12).
 - `curl -k https://localhost:8443/api/lights` without a certificate → 401;
   `/api/health` answers anyone.
-- On the Pi: `.\deploy\pi\pair.ps1 <name>` (`-List`, `-Unpair <name>`).
+- On the Pi: `mise run pair <name>` (`-List`, `-Unpair <name>`).

@@ -162,6 +162,15 @@ pub fn shift_profile(g: &Gray, f: &Framing) -> Vec<f64> {
     out
 }
 
+/// How bright the door is, 0–255, over the rows [`shift_profile`] measures.
+pub fn door_brightness(g: &Gray, f: &Framing) -> f64 {
+    let strips = f.strips.iter().map(|&strip| {
+        let rows = g.row_means(strip, f.shift_rows);
+        rows.iter().sum::<f64>() / rows.len() as f64
+    });
+    strips.sum::<f64>() / f.strips.len() as f64
+}
+
 /// The largest shift [`panel_shift`] looks for, in rows.
 const MAX_SHIFT: isize = 8;
 

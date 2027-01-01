@@ -26,6 +26,8 @@ pub struct VisionStatus {
     pub travel: f64,
     /// Roughly how far open, 0–100 (see [`super::Reading`]).
     pub open_percent: Option<u8>,
+    /// The camera's offset being undone, in pixels (see [`super::Reading`]).
+    pub offset: (f64, f64),
     /// When the last frame was read.
     pub seen: Option<Instant>,
 }
@@ -36,6 +38,7 @@ impl Default for VisionStatus {
             state: State::Unknown,
             travel: 0.0,
             open_percent: None,
+            offset: (0.0, 0.0),
             seen: None,
         }
     }
@@ -148,6 +151,7 @@ pub async fn watch(
                 state: reading.state,
                 travel: reading.travel,
                 open_percent: reading.open_percent,
+                offset: (reading.dx, reading.dy),
                 seen: Some(Instant::now()),
             });
             publish(reading.state, &mut last);

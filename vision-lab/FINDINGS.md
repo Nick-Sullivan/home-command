@@ -45,6 +45,13 @@ lights going off broke it, see below.)
 | day-close-car-outside | 99.2% | 2 (2) | â€“ / 0.0 s | â€“ / +1.2 s |
 | lights-off-car (door still) | 100% | 0 (0) | â€“ | â€“ |
 | lights-off-empty (door still) | 100% | 0 (0) | â€“ | â€“ |
+| day-open-close-car-leaves | 98.4% | 4 (4) | +0.2 / +1.5 s | +0.4 / +1.9 s |
+| day-open-close-car-leaves2 (lights off as it opens) | 98.3% | 4 (4) | +0.1 / +1.5 s | +0.6 / +1.9 s |
+| day-open-close-quick | 97.5% | 4 (4) | +0.5 / +1.5 s | +0.8 / +1.9 s |
+| day-open-close-video-stalls | 98.4% | 4 (4) | 0.0 / +1.4 s | +0.9 / +1.5 s |
+| day-lights-off-car (door still) | 100% | 0 (0) | – | – |
+| day-lights-on-off-car (door still) | 100% | 0 (0) | – | – |
+| day-sensor-flips (door still, sensor wrong) | 100% | 0 (0) | – | – |
 
 "Right" is the share of frames in the labelled state, not counting 0.3 s
 either side of each change. A negative time means the state changed slightly
@@ -67,6 +74,17 @@ landed. It can't tell opening from open, or closing from open.
   still 2â€“4 rows up. At 0.5 no real move on the clips starts later; at 0.6 one
   close starts 1.8 s later. Once the door is moving, weaker matches count
   (`night-bump` goes down to 0.26).
+- **A move can't start in the dark:** the door must be at least 3 (of 255)
+  bright. On 24 and 30 Dec 2026 it again read as opening for 2 s after the
+  lights went off. The picture was almost black, and what was left of it drifted
+  up as the camera adjusted, matching well. A plain replay doesn't show it, but
+  one with the picture moved 1–5 px does, on three lights-off clips. The false
+  shifts come at a brightness of 0.8 or less; real openings start at 47 or more.
+- **A close has landed** if its bottom edge was followed to within 5% of the
+  floor and then went out, whatever the travel says. Against daylight the door
+  is near black down there, so travel came up 18–44 rows short, and the state
+  was "open" for up to 8 s, until the sensor said closed (4 closes, 25 to 30 Dec
+  2026). While light still shows under the door, it isn't down.
 - **A move ends** when the door has been still for 1.5 s. This wait is most
   of the settle time.
 - **Fully open** means the edge stopped at the top and the door travelled at
@@ -126,6 +144,11 @@ check with `top` after the first release.
 - **A door about 10–15 cm open reads as closed.** No clip has one.
 - **What started the false opening on 22 Dec 2026** (after dark, stuck for an
   hour). Lights going off is likely, but there's no clip of it.
+- **Why the live detector misread the lights going off** when a replay of the
+  same frames doesn't. A learned camera offset fits, but wasn't recorded;
+  `camera.csv` now has it (`dx`, `dy`).
+- **A close can be seen late** (3.5 s on 30 Dec 2026, live, and when the clips
+  are replayed one after another).
 - **Settling takes 1.2–2.5 s.** The edge reaching the floor could report
   closed sooner.
 - **Not recorded yet:** a person standing in front of the door

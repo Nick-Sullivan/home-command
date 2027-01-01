@@ -217,10 +217,15 @@ impl Recorder {
             let position = position.map_or("error".into(), |p| p.to_string());
             let _ = writeln!(sensor_csv, "{t:.3},{position}");
         }
-        let mut camera_csv = String::from("unix_time,state,travel,open_percent\n");
+        let mut camera_csv = String::from("unix_time,state,travel,open_percent,dx,dy\n");
         for (t, s) in &self.camera {
             let percent = s.open_percent.map_or(String::new(), |p| p.to_string());
-            let _ = writeln!(camera_csv, "{t:.3},{},{:.1},{percent}", s.state, s.travel);
+            let (dx, dy) = s.offset;
+            let _ = writeln!(
+                camera_csv,
+                "{t:.3},{},{:.1},{percent},{dx:.1},{dy:.1}",
+                s.state, s.travel
+            );
         }
         Some(Clip {
             start,
@@ -491,7 +496,7 @@ mod tests {
         assert_eq!(sensor[..2], ["unix_time,position", "1797000140.000,closed"]);
         assert_eq!(
             clip.camera_csv.lines().nth(1),
-            Some("1797000140.000,unknown,0.0,")
+            Some("1797000140.000,unknown,0.0,,0.0,0.0")
         );
     }
 

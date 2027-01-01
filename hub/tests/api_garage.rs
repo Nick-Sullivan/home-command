@@ -137,6 +137,7 @@ async fn the_camera_gives_the_state_while_it_sees_the_door() {
         state,
         travel: 40.0,
         open_percent: Some(45),
+        offset: (0.0, 0.0),
         seen: std::time::Instant::now().checked_sub(Duration::from_secs(ago)),
     };
     let vision = Arc::new(tokio::sync::watch::Sender::new(VisionStatus::default()));

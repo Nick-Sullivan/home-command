@@ -8,11 +8,13 @@
 //!   the last half second starts and reverses moves. Added up, it gives the
 //!   travel since the door was last closed. A move ends once the door has
 //!   been still for [`STILL_FOR`]. Only a pattern that still matches can
-//!   start one ([`MATCH`]): lights going off change it without moving it.
+//!   start one ([`MATCH`]): lights going off change it without moving it. Nor
+//!   can a picture too dark to see the door in ([`DARK`]).
 //! - **The bottom edge** catches a close starting from fully open (only a
 //!   sliver of door is in view then, so panel shift is slow), keeps that
 //!   close going while panel shift is weak near the top, and says whether an
-//!   open that stopped is fully open.
+//!   open that stopped is fully open. Followed down to the floor until its
+//!   light goes out, it says a close has landed ([`LANDED`]).
 //! - **Meross** saying closed resets the travel and ends a close. If it keeps
 //!   saying closed for [`BELIEVE_CLOSED`] while the state says otherwise, and
 //!   the door looks as it did when it was last closed, it's closed: the
@@ -34,7 +36,7 @@ use serde::Serialize;
 use super::Framing;
 use super::align::{self, Align};
 use super::frame::{self, Gray};
-use super::signals::{EdgeTracker, correlation, panel_shift, shift_profile};
+use super::signals::{EdgeTracker, correlation, door_brightness, panel_shift, shift_profile};
 use crate::meross::Position;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -89,6 +91,11 @@ const START_FRAMES: i32 = 2;
 /// is still some rows away, but a poor one: 0.40 at most on the clips, where no
 /// real move starts any later for this.
 const MATCH: f64 = 0.5;
+/// A door dimmer than this (0–255) can't start a move. Just after the garage
+/// lights go off the picture is all but black, and what's left of it drifts as
+/// the camera adjusts: false shifts on the clips come at 0.8 or less, real
+/// openings start at 47 or more.
+const DARK: f64 = 3.0;
 /// Rows per SHIFT_LAG, frames in a row, to reverse a move.
 const REVERSE: f64 = 1.0;
 const REVERSE_FRAMES: i32 = 5;
@@ -98,6 +105,13 @@ const STILL: f64 = 0.3;
 const STILL_FOR: f64 = 1.5;
 /// A close ending within this many rows of travel is closed.
 const CLOSED_TRAVEL: f64 = 15.0;
+/// A close is down if its edge was last seen within this many percent of the
+/// floor and then went out. Against daylight the door is near black down there,
+/// so its travel can come up 25 rows short or more.
+const LANDED: f64 = 5.0;
+/// An edge this many rows above the lowest one seen during a close is a seam,
+/// picked up after the light went out: the door's own edge can't go back up.
+const SEAM_ABOVE: f64 = 6.0;
 /// Share of the full travel an open must make to count as fully open.
 const FULLY: f64 = 0.5;
 /// Rows per SHIFT_LAG for a tracked edge to count as moving.
@@ -163,7 +177,8 @@ pub struct Detector {
     candidate: Option<(f64, f64, f64)>,
     last_align: f64,
     // Motion.
-    past: VecDeque<(f64, Vec<f64>)>,
+    /// Time, the door's pattern and its brightness.
+    past: VecDeque<(f64, Vec<f64>, f64)>,
     tracker: EdgeTracker,
     edge_past: VecDeque<(f64, Option<f64>)>,
     rest: Option<Rest>,
@@ -174,6 +189,8 @@ pub struct Detector {
     still_since: Option<f64>,
     prev_t: Option<f64>,
     top_edge: Option<f64>,
+    /// The lowest row the edge was clearly seen at during this move.
+    lowest_edge: Option<f64>,
     state: State,
     // For the percentage only; the state never reads these.
     /// Travel counts from closed, so it means nothing until the door has
@@ -220,6 +237,7 @@ impl Detector {
             still_since: None,
             prev_t: None,
             top_edge: None,
+            lowest_edge: None,
             state: State::Closed,
             travel_known: false,
             full_open_travel: None,
@@ -356,12 +374,13 @@ impl Detector {
         self.moving = Some(m);
         self.began = (t, self.open);
         self.still_since = None;
+        self.lowest_edge = None;
         self.run = 0;
     }
 
     fn stop(&mut self) {
         let last = self.moving.take();
-        if last == Some(Move::Closing) && self.travel < CLOSED_TRAVEL {
+        if last == Some(Move::Closing) && (self.travel < CLOSED_TRAVEL || self.landed()) {
             self.set_closed();
         } else {
             // Travel undercounts (66–98 of 110 rows at a full open), so
@@ -379,6 +398,26 @@ impl Detector {
                 self.top_row = self.tracker.row.or(self.top_row);
             }
         }
+    }
+
+    /// Whether this close's edge was followed down to the floor and its light
+    /// then went out. While light still shows under the door, it isn't down.
+    fn landed(&self) -> bool {
+        let Some(lowest) = self.lowest_edge else {
+            return false;
+        };
+        let lit = self.tracker.weak == 0
+            && self
+                .tracker
+                .row
+                .is_some_and(|row| lowest - row < SEAM_ABOVE);
+        !lit && self.edge_percent(lowest) <= LANDED
+    }
+
+    /// How far open the door is with its bottom edge at `row`.
+    fn edge_percent(&self, row: f64) -> f64 {
+        let top = self.top_row.unwrap_or(self.framing.edge_rows.0 as f64);
+        100.0 - (row - top) / self.framing.full_travel * 100.0
     }
 
     /// The door is closed and still: everything counts from here.
@@ -425,8 +464,7 @@ impl Detector {
         if let Some(row) = self.tracker.row
             && self.tracker.weak == 0
         {
-            let top = self.top_row.unwrap_or(self.framing.edge_rows.0 as f64);
-            let edge = 100.0 - (row - top) / self.framing.full_travel * 100.0;
+            let edge = self.edge_percent(row);
             if (edge - open).abs() <= EDGE_NEAR {
                 open = edge;
             }
@@ -441,13 +479,18 @@ impl Detector {
     fn step(&mut self, g: &Gray, t: f64, sensor: Option<Position>) -> State {
         let f = &self.framing;
         let p = shift_profile(g, f);
-        self.past.push_back((t, p));
-        while self.past.front().is_some_and(|(t0, _)| *t0 < t - SHIFT_LAG) {
+        self.past.push_back((t, p, door_brightness(g, f)));
+        while self
+            .past
+            .front()
+            .is_some_and(|(t0, ..)| *t0 < t - SHIFT_LAG)
+        {
             self.past.pop_front();
         }
-        let (t0, before) = self.past.front().expect("just pushed");
+        let (t0, before, bright_before) = self.past.front().expect("just pushed");
         let measured = t - t0 > SHIFT_LAG * 0.8;
-        let now = self.past.back().expect("just pushed").1.clone();
+        let (_, now, bright) = self.past.back().expect("just pushed").clone();
+        let dark = bright.min(*bright_before) < DARK;
         let (shift, matched) = if measured {
             panel_shift(before, &now)
         } else {
@@ -475,8 +518,9 @@ impl Detector {
         self.check_closed(&now, steady, closed, t);
         let f = &self.framing;
 
-        if self.moving.is_none() && matched < MATCH {
-            // Not the same picture moved, but a different one.
+        if self.moving.is_none() && (matched < MATCH || dark) {
+            // Not the same picture moved, but a different one, or too little
+            // of one to tell.
             self.run = 0;
         } else if shift < -START {
             self.run = self.run.min(0) - 1;
@@ -487,6 +531,11 @@ impl Detector {
         }
 
         let row = self.tracker.update(g, f);
+        if let Some(r) = row
+            && self.tracker.weak == 0
+        {
+            self.lowest_edge = Some(self.lowest_edge.map_or(r, |low| low.max(r)));
+        }
         self.edge_past.push_back((t, row));
         while self
             .edge_past
@@ -781,6 +830,72 @@ mod tests {
         }
         let at = opening.expect("never opening");
         assert!((3.0..4.5).contains(&at), "opening at {at} s");
+    }
+
+    /// 30 Dec 2026: "opening" for 2 s after the lights went off. The picture was
+    /// almost black, and its last traces drifted up.
+    #[test]
+    fn a_drift_in_an_almost_black_picture_isnt_an_opening() {
+        let mut detector = Detector::new(framing());
+        for i in 0..160 {
+            let t = i as f64 / 20.0;
+            let row = CLOSED_ROW - ((t - 4.0) * 4.0).clamp(0.0, 6.0);
+            let mut g = door_frame(row, 0.0);
+            if t >= 3.0 {
+                g.data.iter_mut().for_each(|v| *v *= 0.01);
+            }
+            let r = detector.update(&g, t, Some(Position::Closed));
+            assert_eq!(r.state, State::Closed, "at {t} s");
+        }
+    }
+
+    /// Fully open, then a close to `stop` whose travel comes up 30 rows short,
+    /// as it does when the door is black against daylight. The sensor hasn't
+    /// said closed yet. Returns the state once the door has settled.
+    fn close_with_travel_short(stop: f64) -> State {
+        let scene = Scene::new()
+            .hold(CLOSED_ROW, 3.0)
+            .travel(CLOSED_ROW, OPEN_ROW, 15.0)
+            .hold(OPEN_ROW, 6.0)
+            .travel(OPEN_ROW, stop, 15.0)
+            .hold(stop, 5.0);
+        let mut detector = Detector::new(framing());
+        let mut state = State::Unknown;
+        for (i, &(row, ..)) in scene.frames.iter().enumerate() {
+            let t = i as f64 / 20.0;
+            if i == 30 * 20 {
+                assert_eq!(state, State::Closing);
+                detector.travel += 30.0;
+            }
+            let sensor = if t < 3.0 {
+                Position::Closed
+            } else {
+                Position::Open
+            };
+            let mut g = door_frame(row, 0.0);
+            if t > 30.0 && row >= CLOSED_ROW {
+                // No light under it any more: nothing to see by the floor.
+                for (j, v) in g.data.iter_mut().enumerate() {
+                    let (x, y) = (j % frame::W, j / frame::W);
+                    if (50..290).contains(&x) && (228..246).contains(&y) {
+                        *v = 55.0;
+                    }
+                }
+            }
+            state = detector.update(&g, t, Some(sensor)).state;
+        }
+        state
+    }
+
+    /// 25 to 30 Dec 2026: "open" for up to 8 s after the door landed.
+    #[test]
+    fn a_close_is_down_once_the_light_under_it_goes_out() {
+        assert_eq!(close_with_travel_short(CLOSED_ROW), State::Closed);
+    }
+
+    #[test]
+    fn a_door_stopped_just_off_the_floor_is_open() {
+        assert_eq!(close_with_travel_short(225.0), State::Open);
     }
 
     #[test]

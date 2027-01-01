@@ -67,7 +67,8 @@ mise run pull-clips          # to data/<start, local time>/, then deletes them f
 ```
 
 They hold the substream only, `meross.csv` (a reading every 5 s) and
-`camera.csv`: what the live detector said, frame by frame. Compare that with a
+`camera.csv`: what the live detector said, frame by frame, and the camera
+offset it was undoing (`dx`, `dy`). Compare that with a
 replay (`--dump`): a replay starts fresh, so it can miss a mistake that built
 up over hours. A door that moves partway is missed if the camera misses it
 too. Clips without a `labels.csv` aren't scored.

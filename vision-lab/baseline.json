@@ -1,5 +1,5 @@
 {
-  "detector": "aba73db1d456bf224f03203d1dfeaadf3e0a5161d3d2fc5c54872a54018368a5",
+  "detector": "732b7a2cefe3aba753000bf72b2f1f69d4e4ca5d09a9b750d1b94cbf0ee2472c",
   "clips": {
     "day-close-car-leaves": {
       "labels": "b4ef38e2175bd88b9d8ee78cb9ad3767669bf9f32186bec6fa8d10335c6dfc1d",
@@ -9,6 +9,14 @@
       "labels": "ab75f0939a6c9e76b06c8ba1641b86528df36cbe4e1455a03d12a0a4d10e9c1d",
       "points": 90.16
     },
+    "day-lights-off-car": {
+      "labels": "a1018dfad8ba73217197a40ed09257562dc9c0d5d23beae40aa6737d095c3bfe",
+      "points": 100.0
+    },
+    "day-lights-on-off-car": {
+      "labels": "b19e8761b88da4da58663be54abda379a3a2e6f10ec74a886ac32398b38404a4",
+      "points": 100.0
+    },
     "day-open-car-leaves": {
       "labels": "5bfab6bcd0efad8075ca960215e9d751a9edb7619d1b76b7780225e40c83b8ab",
       "points": 96.5
@@ -17,9 +25,29 @@
       "labels": "0d782632e607aeb690ac4fdf876fa09af595484ff06ef6a612547cbeae161f3a",
       "points": 89.68
     },
+    "day-open-close-car-leaves": {
+      "labels": "e876c02440bc34a61e0af996abcdea82e2b0634dabf6e0ffdc20a383599bd6b4",
+      "points": 92.85
+    },
+    "day-open-close-car-leaves2": {
+      "labels": "645f63d34fcc43a6bad091c61c183dc28403b46b669462bb7afe6a60d3f4e48b",
+      "points": 92.28
+    },
+    "day-open-close-quick": {
+      "labels": "72a8e68fb8eda2baa423c9c725ac99008f49d4bed6f51afadff77c5d8b6ad218",
+      "points": 90.78
+    },
+    "day-open-close-video-stalls": {
+      "labels": "e312774398ad81a3ee7fa828c9e55fa139f0b946ab51143e3991dd85904a5de9",
+      "points": 92.73
+    },
     "day-open-lights-off": {
       "labels": "5ff240be159cbad81bd83de351a6d732db8e4ad208dfc722056fd0289ab02d83",
       "points": 93.29
+    },
+    "day-sensor-flips": {
+      "labels": "100e5b3acd1a6d1bc63ed6a98e1087a6147db63cba034d881230792b70703864",
+      "points": 100.0
     },
     "day-stop-halfway": {
       "labels": "ba9efdeb90796e0baf028e8f72b589749267aab980ee91115f8da4e54ac154a2",

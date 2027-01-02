@@ -57,6 +57,10 @@ Phase 1 is done apart from its monitoring (alert after N failed polls). Later, n
 - Drivers publish `HubEvent`s on the `EventBus` (`hub/src/events.rs`) and don't call each other.
 - **WSL and Windows:** the repo is in WSL. Code is built and tested there with plain `cargo` and mise. Anything on the home network runs as a Windows program through `deploy/windows.sh`, because the phone can't reach WSL and `hub.local` isn't found from it: `mise run dev`, `mise run hub <command>` (instead of `cargo hub <command>`), and the `.ps1` scripts, each with its own task (`mise run pair`, `update-pi`, `tf:apply`, `pull-clips`…). Use `curl.exe` for the laptop hub's `localhost`. The Windows build is in `%LOCALAPPDATA%\home-command-target`; a running hub locks its `hub.exe`, so stop it before rebuilding. Put temporary files in the session scratchpad, and never `rm` a path built from a shell variable. Edit captures with `perl -pi` in binary mode or the Edit tool, to keep their CRLFs.
 - **Phone over adb:** before sending any tap, check the phone is awake and Home Command is in front (`dumpsys window | grep mCurrentFocus`). Taps were once sent into Firefox by mistake.
+- **The dev app on the phone** (`mise -C app run push-to-phone`, through the `push-to-phone` skill):
+  - It pairs with the hub on this laptop (`mise run dev`), never the Pi's. The first time, the user scans the code from `mise run hub pair <name>` (Hub → Scan pairing code). It works at home only, because the relay belongs to the Pi's hub.
+  - With the real `config/hub.toml` it still moves the real door, which the user is fine with. Claude never taps the door's button.
+  - The phone may still have the app under its old name, `com.homecommand.app`, paired with the Pi. Never uninstall it unasked.
 - For running everything against real hardware, the phone and the emulator, see `.claude/skills/verify/SKILL.md`.
 
 ## The app (`app/`)

@@ -19,6 +19,9 @@ abstract class StreamPlayer extends ChangeNotifier {
   /// Starts (or, after a failure, restarts) the stream.
   Future<void> start();
 
+  /// Disconnects until the next [start]; connecting meanwhile.
+  void stop();
+
   /// The video itself; only meaningful while [state] is playing.
   Widget buildView();
 }
@@ -43,6 +46,10 @@ class WebRtcStreamPlayer extends StreamPlayer {
   RTCVideoRenderer? _renderer;
   RTCPeerConnection? _pc;
   Timer? _timeout;
+
+  /// Goes up with every start, stop and failure, so an attempt can tell it's
+  /// over.
+  int _attempt = 0;
   bool _disposed = false;
 
   /// Candidate types in this attempt's offer and answer, for the log.
@@ -66,21 +73,33 @@ class WebRtcStreamPlayer extends StreamPlayer {
   }
 
   void _fail(String message) {
+    _attempt++;
     _timeout?.cancel();
     _set(StreamState.failed, message);
     _closePeer();
   }
 
   @override
+  void stop() {
+    _attempt++;
+    _timeout?.cancel();
+    _closePeer();
+    _set(StreamState.connecting);
+  }
+
+  @override
   Future<void> start() async {
+    final attempt = ++_attempt;
+    bool over() => _disposed || attempt != _attempt;
     _timeout?.cancel();
     await _closePeer();
+    if (over()) return;
     _offered = _answered = null;
     _set(StreamState.connecting);
     try {
       final renderer = RTCVideoRenderer();
       await renderer.initialize();
-      if (_disposed) {
+      if (over()) {
         await renderer.dispose();
         return;
       }
@@ -103,18 +122,24 @@ class WebRtcStreamPlayer extends StreamPlayer {
       // STUN for away from home: the phone learns its public address, as
       // go2rtc does its own (config/go2rtc.yaml), so the two can reach
       // each other through their routers. At home the LAN address wins.
-      final pc = _pc = await createPeerConnection({
+      final pc = await createPeerConnection({
         'sdpSemantics': 'unified-plan',
         'iceServers': [
           {'urls': 'stun:stun.l.google.com:19302'},
         ],
       });
+      if (over()) {
+        await pc.close();
+        return;
+      }
+      _pc = pc;
       pc.onTrack = (event) {
         if (event.streams.isNotEmpty && _renderer == renderer) {
           renderer.srcObject = event.streams[0];
         }
       };
       pc.onConnectionState = (s) {
+        if (over()) return;
         if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
           _logPair(pc);
         }
@@ -146,21 +171,23 @@ class WebRtcStreamPlayer extends StreamPlayer {
         onTimeout: () {},
       );
       final offer = await pc.getLocalDescription();
-      if (_disposed || pc != _pc || offer == null) return;
+      if (over() || offer == null) return;
       _offered = candidateTypes(offer.sdp ?? '');
 
       final answer = await _hub.answer(_camera, (
         type: offer.type ?? 'offer',
         sdp: offer.sdp ?? '',
       ));
-      if (_disposed || pc != _pc) return;
+      if (over()) return;
       _answered = candidateTypes(answer.sdp);
       await pc.setRemoteDescription(
         RTCSessionDescription(answer.sdp, answer.type),
       );
     } on HubException catch (e) {
+      if (over()) return;
       _fail(e.message);
     } catch (e) {
+      if (over()) return;
       _fail("Couldn't start the video.");
       debugPrint('stream $_camera: $e');
     }

@@ -10,8 +10,7 @@ class CameraView extends StatelessWidget {
 
   final Camera camera;
 
-  /// The Cameras grid's player for this camera, already running: the grid
-  /// starts and disposes it, so opening this needs no new connection.
+  /// The one the Cameras grid shows, already running.
   final StreamPlayer player;
 
   @override

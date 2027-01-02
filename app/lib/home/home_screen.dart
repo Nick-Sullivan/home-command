@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../cameras/camera_list.dart';
@@ -5,12 +7,15 @@ import '../garage/garage_door_screen.dart';
 import '../hub/hub.dart';
 import '../lights/lights_screen.dart';
 import '../vacuum/vacuum_screen.dart';
+import '../video/live_cameras.dart';
 import '../video/stream_player.dart';
 import 'launch_shortcuts.dart';
+import 'loading_house.dart';
 
 /// The first screen: one tile per thing the hub looks after. New features
 /// get a tile here, and a launcher shortcut if it's worth one
-/// (res/xml/shortcuts.xml).
+/// (res/xml/shortcuts.xml). Before it, the loading picture while the cameras
+/// connect.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -37,22 +42,49 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  late final _cameras = LiveCameras(widget.hub, widget.playerFor);
+  late final AppLifecycleListener _lifecycle;
+
+  /// The longest a slow camera, or a hub out of reach, holds up the app.
+  static const _longestLoad = Duration(seconds: 8);
+  Timer? _loading;
+
   @override
   void initState() {
     super.initState();
     widget.shortcuts.addListener(_openShortcut);
-    // One the app was started with, before Home existed.
+    _lifecycle = AppLifecycleListener(
+      onHide: _cameras.hidden,
+      onShow: _cameras.shown,
+    );
+    _loading = Timer(_longestLoad, _loaded);
+    _cameras.addListener(_checkLoaded);
+    _cameras.load();
+  }
+
+  void _checkLoaded() {
+    if (_cameras.ready) _loaded();
+  }
+
+  void _loaded() {
+    _cameras.removeListener(_checkLoaded);
+    _loading?.cancel();
+    setState(() => _loading = null);
+    // One the app was started with.
     WidgetsBinding.instance.addPostFrameCallback((_) => _openShortcut());
   }
 
   @override
   void dispose() {
+    _loading?.cancel();
+    _lifecycle.dispose();
+    _cameras.dispose();
     widget.shortcuts.removeListener(_openShortcut);
     super.dispose();
   }
 
   void _openShortcut() {
-    if (!mounted) return;
+    if (!mounted || _loading != null) return;
     final shortcut = widget.shortcuts.take();
     if (shortcut == null) return;
     // From Home, as if its tile were tapped.
@@ -62,14 +94,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _open(HomeShortcut shortcut) {
     final hub = widget.hub;
-    final playerFor = widget.playerFor;
     final screen = switch (shortcut) {
-      HomeShortcut.cameras => CameraList(hub: hub, playerFor: playerFor),
-      HomeShortcut.garageDoor => GarageDoorScreen(
-        hub: hub,
-        playerFor: playerFor,
-      ),
-      HomeShortcut.lights => LightsScreen(hub: hub, playerFor: playerFor),
+      HomeShortcut.cameras => CameraList(cameras: _cameras),
+      HomeShortcut.garageDoor => GarageDoorScreen(hub: hub, cameras: _cameras),
+      HomeShortcut.lights => LightsScreen(hub: hub, cameras: _cameras),
     };
     _push(screen);
   }
@@ -80,6 +108,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_loading != null) return const LoadingHouse();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Home'),

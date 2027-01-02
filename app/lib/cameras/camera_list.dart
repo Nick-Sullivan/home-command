@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub/hub.dart';
+import '../video/live_cameras.dart';
 import '../video/stream_player.dart';
 import '../video/stream_view.dart';
 import 'camera_view.dart';
@@ -8,89 +9,29 @@ import 'camera_view.dart';
 /// Every camera playing at once, two to a row; tap one to fill the screen.
 /// Ones without video right now are greyed out.
 class CameraList extends StatefulWidget {
-  const CameraList({super.key, required this.hub, required this.playerFor});
+  const CameraList({super.key, required this.cameras});
 
-  final Hub hub;
-  final StreamPlayerFactory playerFor;
+  final LiveCameras cameras;
 
   @override
   State<CameraList> createState() => _CameraListState();
 }
 
 class _CameraListState extends State<CameraList> {
-  List<Camera>? _cameras;
-  String? _error;
-
-  /// One per live camera, started as the list arrives; the full-screen view
-  /// shows the same one.
-  final _players = <String, StreamPlayer>{};
-
   @override
   void initState() {
     super.initState();
+    widget.cameras.openAll();
     _load();
   }
 
-  @override
-  void didUpdateWidget(CameraList old) {
-    super.didUpdateWidget(old);
-    if (old.hub != widget.hub) {
-      _cameras = null;
-      _stopAll();
-      _load();
-    }
-  }
-
-  @override
-  void dispose() {
-    _stopAll();
-    super.dispose();
-  }
-
-  void _stopAll() {
-    for (final player in _players.values) {
-      player.dispose();
-    }
-    _players.clear();
-  }
-
-  /// Keeps the players of cameras still live, starts ones for newly live
-  /// cameras, and stops the rest.
-  void _syncPlayers(List<Camera> cameras) {
-    final live = {
-      for (final c in cameras)
-        if (c.live) c.name,
-    };
-    _players.removeWhere((name, player) {
-      if (live.contains(name)) return false;
-      player.dispose();
-      return true;
-    });
-    for (final name in live) {
-      _players.putIfAbsent(
-        name,
-        () => widget.playerFor(widget.hub, name)..start(),
-      );
-    }
-  }
-
   Future<void> _load() async {
-    setState(() => _error = null);
-    try {
-      final cameras = await widget.hub.cameras();
-      if (!mounted) return;
-      _syncPlayers(cameras);
-      setState(() => _cameras = cameras);
-    } on HubException catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.message);
-      // With a list already showing, keep it and say what went wrong.
-      if (_cameras != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    }
+    final problem = await widget.cameras.load();
+    // With a list already showing, keep it and say what went wrong.
+    if (problem == null || widget.cameras.list == null || !mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(problem)));
   }
 
   void _open(Camera camera, StreamPlayer player) {
@@ -105,14 +46,17 @@ class _CameraListState extends State<CameraList> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Cameras')),
-      body: _body(),
+      body: ListenableBuilder(
+        listenable: widget.cameras,
+        builder: (context, _) => _body(),
+      ),
     );
   }
 
   Widget _body() {
-    final cameras = _cameras;
+    final cameras = widget.cameras.list;
     if (cameras == null) {
-      final error = _error;
+      final error = widget.cameras.error;
       if (error == null) {
         return const Center(child: CircularProgressIndicator());
       }
@@ -134,7 +78,7 @@ class _CameraListState extends State<CameraList> {
             _Tile(
               key: ValueKey(('camera', camera.name)),
               camera: camera,
-              player: _players[camera.name],
+              player: widget.cameras[camera.name],
               onTap: _open,
             ),
         ],

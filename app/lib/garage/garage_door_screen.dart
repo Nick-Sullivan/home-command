@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../hub/hub.dart';
+import '../video/live_cameras.dart';
 import '../video/stream_player.dart';
 import '../video/stream_view.dart';
 import 'garage_door_controller.dart';
@@ -10,14 +11,10 @@ import 'garage_door_controller.dart';
 /// The garage door: its cameras (if the hub links any), where it is, and one
 /// button to move it the other way.
 class GarageDoorScreen extends StatefulWidget {
-  const GarageDoorScreen({
-    super.key,
-    required this.hub,
-    required this.playerFor,
-  });
+  const GarageDoorScreen({super.key, required this.hub, required this.cameras});
 
   final Hub hub;
-  final StreamPlayerFactory playerFor;
+  final LiveCameras cameras;
 
   @override
   State<GarageDoorScreen> createState() => _GarageDoorScreenState();
@@ -26,8 +23,8 @@ class GarageDoorScreen extends StatefulWidget {
 class _GarageDoorScreenState extends State<GarageDoorScreen> {
   late final _controller = GarageDoorController(widget.hub);
 
-  /// The door's cameras by name, top to bottom, started once the hub says
-  /// which they are.
+  /// The door's cameras by name, top to bottom, once the hub says which they
+  /// are.
   final _players = <String, StreamPlayer>{};
 
   @override
@@ -43,16 +40,13 @@ class _GarageDoorScreenState extends State<GarageDoorScreen> {
     final door = _controller.door;
     if (door == null || _players.isNotEmpty) return;
     for (final camera in {...door.moreCameras, ?door.camera}) {
-      _players[camera] = widget.playerFor(widget.hub, camera)..start();
+      _players[camera] = widget.cameras.open(camera);
     }
   }
 
   @override
   void dispose() {
     _controller.dispose();
-    for (final player in _players.values) {
-      player.dispose();
-    }
     super.dispose();
   }
 

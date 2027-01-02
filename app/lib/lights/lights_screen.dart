@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../hub/hub.dart';
+import '../video/live_cameras.dart';
 import '../video/stream_player.dart';
 import '../video/stream_view.dart';
 import 'lights_controller.dart';
@@ -8,10 +9,10 @@ import 'lights_controller.dart';
 /// The hub's lights, each with a switch, under the camera that shows what
 /// they light (if the hub links one).
 class LightsScreen extends StatefulWidget {
-  const LightsScreen({super.key, required this.hub, required this.playerFor});
+  const LightsScreen({super.key, required this.hub, required this.cameras});
 
   final Hub hub;
-  final StreamPlayerFactory playerFor;
+  final LiveCameras cameras;
 
   @override
   State<LightsScreen> createState() => _LightsScreenState();
@@ -20,7 +21,7 @@ class LightsScreen extends StatefulWidget {
 class _LightsScreenState extends State<LightsScreen> {
   late final _controller = LightsController(widget.hub);
 
-  /// The lights' camera, started once the hub says which it is. Only the
+  /// The lights' camera, once the hub says which it is. Only the
   /// first light's camera plays: a second video would need scrolling.
   StreamPlayer? _player;
 
@@ -40,13 +41,12 @@ class _LightsScreenState extends State<LightsScreen> {
         .whereType<String>()
         .firstOrNull;
     if (camera == null) return;
-    _player = widget.playerFor(widget.hub, camera)..start();
+    _player = widget.cameras.open(camera);
   }
 
   @override
   void dispose() {
     _controller.dispose();
-    _player?.dispose();
     super.dispose();
   }
 

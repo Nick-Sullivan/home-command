@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'home/home_screen.dart';
 import 'home/launch_shortcuts.dart';
+import 'home/loading_house.dart';
 import 'hub/hub_finder.dart';
 import 'hub/hub_tls.dart';
 import 'hub/routed_hub.dart';
@@ -14,6 +16,10 @@ import 'video/stream_player.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Behind the system bars, as Android 15 and later always do: the launch
+  // screen's picture is centred on the whole screen, and LoadingHouse has to
+  // match.
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final settings = await AppSettings.open();
   // The emulator has no camera to scan with, so debug builds also pair
   // from a link: adb shell am start -S
@@ -25,6 +31,7 @@ Future<void> main() async {
   // One per hub: the screens ask again on every settings change, and each
   // one listens for network changes.
   (String, String, RoutedHub)? last;
+  await LoadingHouse.precache();
   runApp(
     MyApp(
       settings: settings,
@@ -92,21 +99,33 @@ class MyApp extends StatelessWidget {
   /// A pairing link the app was started with (debug builds).
   final String? startLink;
 
-  /// "Dusk": charcoal surfaces, an off-white, and terracotta.
+  /// "Dusk", from the icon (tool/app_icon/house.py): its sky, darkened, for
+  /// surfaces, its roof for what you press, and its garage light.
   static final duskScheme =
       ColorScheme.fromSeed(
-        seedColor: const Color(0xFFD6926F),
+        seedColor: const Color(0xFF5F489C),
         brightness: Brightness.dark,
       ).copyWith(
-        primary: const Color(0xFFD6926F),
-        onPrimary: const Color(0xFF2E313A),
-        surface: const Color(0xFF24272F),
-        onSurface: const Color(0xFFEBE7DF),
-        surfaceContainerLowest: const Color(0xFF1F2228),
-        surfaceContainerLow: const Color(0xFF292C34),
-        surfaceContainer: const Color(0xFF2E313A),
-        surfaceContainerHigh: const Color(0xFF33363F),
-        surfaceContainerHighest: const Color(0xFF393D47),
+        primary: const Color(0xFFF26A5E),
+        onPrimary: const Color(0xFF1D1030),
+        primaryContainer: const Color(0xFF8F2850),
+        onPrimaryContainer: const Color(0xFFFFE6C4),
+        secondary: const Color(0xFFB9A3E0),
+        onSecondary: const Color(0xFF1D1030),
+        secondaryContainer: const Color(0xFF4A3A7A),
+        onSecondaryContainer: const Color(0xFFEDE4FA),
+        tertiary: const Color(0xFFFFD873),
+        onTertiary: const Color(0xFF1D1030),
+        surface: const Color(0xFF1E1732),
+        onSurface: const Color(0xFFF5ECE4),
+        onSurfaceVariant: const Color(0xFFC9BDDB),
+        outline: const Color(0xFF9184AB),
+        outlineVariant: const Color(0xFF4A3F66),
+        surfaceContainerLowest: const Color(0xFF181228),
+        surfaceContainerLow: const Color(0xFF251D3D),
+        surfaceContainer: const Color(0xFF2B2247),
+        surfaceContainerHigh: const Color(0xFF30264E),
+        surfaceContainerHighest: const Color(0xFF3C3160),
       );
 
   @override

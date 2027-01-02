@@ -18,7 +18,17 @@ export WSLENV="${WSLENV:+$WSLENV:}CARGO_TARGET_DIR:TF_DATA_DIR"
 what="${1:?usage: $0 hub|<script>.ps1 [args]}"
 shift
 case "$what" in
-hub) exec cargo.exe hub "$@" ;;
+hub)
+  if [ "${1:-}" = pair ]; then
+    # Through a pipe: straight to the terminal, Windows' console can drop rows
+    # of the QR code.
+    # Ctrl+C stops the hub command before it can cancel the code, so do it here.
+    trap 'rm -f state/pairing.json' INT
+    cargo.exe hub "$@" | cat
+  else
+    exec cargo.exe hub "$@"
+  fi
+  ;;
 # Windows won't run unsigned scripts from a WSL folder without Bypass.
 *.ps1) exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$what")" "$@" ;;
 *)

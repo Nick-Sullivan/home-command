@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:home_command/hub/hub.dart';
 import 'package:home_command/hub/hub_finder.dart';
 import 'package:home_command/home/launch_shortcuts.dart';
+import 'package:home_command/home/loading_house.dart';
 import 'package:home_command/main.dart';
 import 'package:home_command/settings/app_settings.dart';
 import 'package:home_command/video/stream_player.dart';
@@ -154,6 +155,7 @@ class _FakePlayer extends StreamPlayer {
 
   final String camera;
   int starts = 0;
+  int stops = 0;
   bool disposed = false;
   StreamState _state = StreamState.connecting;
   String? _error;
@@ -173,6 +175,12 @@ class _FakePlayer extends StreamPlayer {
   @override
   Future<void> start() async {
     starts++;
+    set(StreamState.connecting);
+  }
+
+  @override
+  void stop() {
+    stops++;
     set(StreamState.connecting);
   }
 
@@ -233,6 +241,8 @@ Future<AppSettings> _pumpApp(
   Map<String, Object> saved = const {},
   String? startLink,
   HomeShortcut? startedFrom,
+  // Otherwise left loading, with no camera connected.
+  bool connected = true,
 }) async {
   tester.view.physicalSize = const Size(1080, 2220);
   tester.view.devicePixelRatio = 2.75;
@@ -266,8 +276,13 @@ Future<AppSettings> _pumpApp(
     ),
   );
   await tester.pumpAndSettle();
+  if (connected) await _allPlaying(tester);
   return settings;
 }
+
+/// The fake player for [camera].
+_FakePlayer _player(String camera) =>
+    _players.singleWhere((p) => p.camera == camera);
 
 Finder _camera(String name) => find.byKey(ValueKey(('camera', name)));
 
@@ -283,19 +298,21 @@ Future<void> _openCameras(WidgetTester tester) async {
 
 /// Every player so far is playing, and the screen has caught up.
 Future<void> _allPlaying(WidgetTester tester) async {
-  for (final player in _players) {
+  for (final player in _players.where((p) => !p.disposed)) {
     player.set(StreamState.playing);
   }
   await tester.pumpAndSettle();
 }
 
-/// "Paired with …" shows with the hub not yet saved, then Home.
+/// "Paired with …" shows with the hub not yet saved, then Home, once its
+/// cameras connect.
 Future<void> _paired(WidgetTester tester) async {
   expect(find.byKey(const ValueKey('paired')), findsOneWidget);
   expect(find.textContaining('Paired with '), findsOneWidget);
   expect(find.text('Home'), findsNothing);
   await tester.pump(const Duration(seconds: 2));
   await tester.pumpAndSettle();
+  await _allPlaying(tester);
 }
 
 /// Lets a page push finish. Not pumpAndSettle: the connecting spinner never
@@ -655,11 +672,10 @@ void main() {
       expect(find.text('Not responding'), findsNothing);
       // No camera linked: no video.
       expect(find.byKey(const ValueKey(('lights', 'camera'))), findsNothing);
-      expect(_players, isEmpty);
       await leave(tester);
     });
 
-    testWidgets('the lights\' camera plays above them, and stops on leaving', (
+    testWidgets('the lights\' camera plays above them, already connected', (
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
@@ -672,12 +688,8 @@ void main() {
         ),
       ];
       await tester.tap(_homeTile('lights'));
-      // Not pumpAndSettle: the connecting spinner never settles.
-      await _openTransition(tester);
-
-      final player = _players.single;
-      expect(player.camera, 'front');
-      expect(player.starts, 1);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
       final video = find.byKey(const ValueKey(('lights', 'camera')));
       expect(video, findsOneWidget);
       // Video on top, then the switches.
@@ -691,11 +703,12 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(tile(tester, 'driveway_lights').value, isTrue);
-      expect(_players, hasLength(1));
+      expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
 
-      player.set(StreamState.playing);
       await leave(tester);
-      expect(player.disposed, isTrue);
+      expect(_players, hasLength(2));
+      expect(_player('front').starts, 1);
+      expect(_player('front').disposed, isFalse);
     });
 
     testWidgets('switching one on asks the hub and shows it on', (
@@ -843,11 +856,11 @@ void main() {
       expect(buttonText(tester), 'Open');
       expect(buttonEnabled(tester), isTrue);
       // No camera linked: no video.
-      expect(_players, isEmpty);
+      expect(find.byKey(const ValueKey('fake-video')), findsNothing);
       await leave(tester);
     });
 
-    testWidgets('the door\'s camera plays above it, and stops on leaving', (
+    testWidgets('the door\'s camera plays above it, already connected', (
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
@@ -858,15 +871,8 @@ void main() {
         camera: 'garage',
       );
       await tester.tap(_homeTile('garage-door'));
-      // Not pumpAndSettle: the connecting spinner never settles.
-      await _openTransition(tester);
-
-      final player = _players.single;
-      expect(player.camera, 'garage');
-      expect(player.starts, 1);
+      await tester.pumpAndSettle();
       expect(video('garage'), findsOneWidget);
-      player.set(StreamState.playing);
-      await tester.pump();
       expect(find.byKey(const ValueKey('fake-video')), findsOneWidget);
       // Video on top, then the state and the button.
       expect(
@@ -877,7 +883,9 @@ void main() {
       expect(buttonText(tester), 'Open');
 
       await leave(tester);
-      expect(player.disposed, isTrue);
+      expect(_players, hasLength(2));
+      expect(_player('garage').starts, 1);
+      expect(_player('garage').disposed, isFalse);
     });
 
     testWidgets('more cameras play above the door\'s, with the button still '
@@ -916,9 +924,7 @@ void main() {
         lessThan(2220 / 2.75),
       );
 
-      final players = [..._players];
       await leave(tester);
-      expect(players.map((p) => p.disposed), [true, true]);
     });
 
     testWidgets('closing asks first, then shows Closing… until it\'s done', (
@@ -1274,18 +1280,98 @@ void main() {
     Finder title(String text) =>
         find.descendant(of: find.byType(AppBar), matching: find.text(text));
 
-    testWidgets('every live camera plays in the grid; leaving stops them', (
+    testWidgets('loads until every camera is connected, then Home', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved, connected: false);
+      expect(find.byType(LoadingHouse), findsOneWidget);
+      expect(find.text('Home'), findsNothing);
+      expect(_players.map((p) => p.camera), ['front', 'garage']);
+
+      _player('front').set(StreamState.playing);
+      await tester.pump();
+      expect(find.byType(LoadingHouse), findsOneWidget);
+      // One that can't connect doesn't hold it up.
+      _player('garage').set(StreamState.failed, 'No video from the camera.');
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadingHouse), findsNothing);
+      expect(find.text('Home'), findsOneWidget);
+    });
+
+    testWidgets('a slow camera holds up the app for 8 s at most', (
+      tester,
+    ) async {
+      await _pumpApp(
+        tester,
+        saved: saved,
+        connected: false,
+        startedFrom: HomeShortcut.garageDoor,
+      );
+      _player('front').set(StreamState.playing);
+      await tester.pump(const Duration(seconds: 7));
+      expect(find.byType(LoadingHouse), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await _openTransition(tester);
+      expect(find.byType(LoadingHouse), findsNothing);
+      // On to where it was started for.
+      expect(find.byKey(const ValueKey(('garage-door', 'move'))), findsOne);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('out of sight for 30 s, the videos stop until it\'s back', (
+      tester,
+    ) async {
+      Future<void> go(List<AppLifecycleState> states) async {
+        for (final state in states) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pump();
+      }
+
+      const away = [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ];
+      const back = [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ];
+      await _pumpApp(tester, saved: saved);
+      await go(away);
+      await tester.pump(const Duration(seconds: 29));
+      await go(back);
+      await tester.pump(const Duration(minutes: 1));
+      expect(_players.map((p) => (p.starts, p.stops)), [(1, 0), (1, 0)]);
+
+      await go(away);
+      await tester.pump(const Duration(seconds: 30));
+      expect(_players.map((p) => (p.starts, p.stops)), [(1, 1), (1, 1)]);
+      await go(back);
+      expect(_players.map((p) => p.starts), [2, 2]);
+      // Home stays: no second loading screen.
+      expect(find.text('Home'), findsOneWidget);
+    });
+
+    testWidgets('opening Cameras tries a camera that failed again', (
+      tester,
+    ) async {
+      await _pumpApp(tester, saved: saved);
+      _player('front').set(StreamState.failed, 'Lost the video.');
+      await tester.tap(_homeTile('cameras'));
+      await _openTransition(tester);
+      expect(_player('front').starts, 2);
+      expect(_player('garage').starts, 1);
+    });
+
+    testWidgets('every live camera plays in the grid; leaving keeps them', (
       tester,
     ) async {
       await _pumpApp(tester, saved: saved);
       await tester.tap(_homeTile('cameras'));
-      await _openTransition(tester);
-
-      expect(_players.map((p) => p.camera), ['front', 'garage']);
-      expect(_players.map((p) => p.starts), [1, 1]);
-      expect(find.byType(CircularProgressIndicator), findsNWidgets(2));
-
-      await _allPlaying(tester);
+      await tester.pumpAndSettle();
       expect(videoIn('front'), findsOneWidget);
       expect(videoIn('garage'), findsOneWidget);
       // No video: a tile with its name, and no player.
@@ -1299,7 +1385,10 @@ void main() {
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(_players.every((p) => p.disposed), isTrue);
+      await _openCameras(tester);
+      expect(_players.map((p) => p.camera), ['front', 'garage']);
+      expect(_players.map((p) => p.starts), [1, 1]);
+      expect(_players.any((p) => p.disposed), isFalse);
     });
 
     testWidgets('tapping a camera fills the screen with the same video', (

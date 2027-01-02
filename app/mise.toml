@@ -61,9 +61,9 @@ description = "Everything that must pass before a push"
 depends = ["format", "analyze", "test", "relay-harness", "test-kotlin"]
 
 [tasks.icons]
-description = "Draw the launcher and Play Store icons again"
-tools = { node = "22.21.1" }
-run = "node tool/icon.mjs"
+description = "Draw the launcher and Play Store icons and the loading animation again"
+tools = { python = "3.12.13" }
+run = "python tool/app_icon/icon.py"
 
 # CI adds --build-name and --build-number; never set them by hand.
 [tasks.build-release]
